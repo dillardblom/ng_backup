@@ -672,6 +672,15 @@ in README "Known limitations":
         transactie; na stap a levert het weinig op.
      c. Eerst uitzoeken welk proces in de test die activiteit schreef; schrijft de restore het zelf
         (bijv. via `--install-apps`), dan helpen a en b niet en is een andere oplossing nodig.
+  14. **Host keys in de webinterface duidelijker** (besluit 2026-11-30, na de upgrade van nc01 naar 1.1.1):
+     a. Knop **Test** bij een locatie: een draaiend wieltje (en de knop uitgeschakeld) zolang de test
+        loopt. Een SFTP-test met het ophalen van de host keys duurt 5 s of langer; zonder teken dat er
+        iets gebeurt klikken mensen nog een keer.
+     b. **Bewerken** van een SFTP-locatie: een regel over de host keys, zodat niemand zoekt naar velden
+        die er bewust niet zijn. Bijv. "Host keys: 3 pinned" / "Host keys: not pinned", met de uitleg dat
+        je ze niet met de hand invoert maar via Test bekijkt en vastzet (of
+        `occ backup:target:host-key --set`). Of de vastgezette keys nog bij de server passen, laat de
+        regel zien als dat bekend is (bijv. na Test); anders verwijst hij naar Test.
 - **1.1.1** (besluit 2026-11-25), vóór 1.2.0, vanaf `main`:
   1. **#33** restore met server-side encryptie: bestanden blijven versleuteld. Eerst de omweg, dan
      echte ontsleuteling.
