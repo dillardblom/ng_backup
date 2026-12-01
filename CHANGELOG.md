@@ -11,6 +11,16 @@ Each heading starts with that `<version>`, once: the app store shows a release t
 whose heading starts with its `x.y.z` and ignores anything after it, so `## [1.0.0-rc.6]` would be
 shown under 1.0.0. The git tag of a release candidate goes after the date.
 
+## [1.2.0] - Unreleased
+
+### Changed
+- The Test button of a location shows a spinner and cannot be clicked again while the test runs;
+  with the host key check it takes 5 seconds or more. "Connect and add" and "Connect and save"
+  show one too.
+- Editing an SFTP location says whether its host keys are pinned and, after a test, whether the
+  server still offers them. Host keys have no fields in the form: they are read from the server
+  and pinned with Test (or `occ backup:target:host-key`).
+
 ## [1.1.1] - 2026-11-28
 
 ### Security
