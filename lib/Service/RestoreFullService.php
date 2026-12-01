@@ -255,7 +255,7 @@ final class RestoreFullService {
 	 * before anything changed (OtherDatabaseSessionsException).
 	 */
 	private function waitForOtherSessions(callable $beat, ?\Closure $notice): void {
-		$sessions = new OtherSessions($this->db->getInner());
+		$sessions = new OtherSessions($this->db);
 		$limit = max(0, \OCP\Server::get(\OCP\IAppConfig::class)->getValueInt(\OCA\NgBackup\AppInfo\Application::APP_ID, 'restore_full_wait_seconds', 120));
 		$deadline = time() + $limit;
 		$told = false;

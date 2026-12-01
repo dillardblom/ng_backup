@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\NgBackup\Db;
 
-use Doctrine\DBAL\Connection;
+use OCP\IDBConnection;
 
 /**
  * Other sessions on the Nextcloud database that are busy right now, so that a full restore can
@@ -28,35 +28,39 @@ final class OtherSessions {
 	public const QUIET_SECONDS = 5;
 
 	public function __construct(
-		private Connection $db,
+		private IDBConnection $db,
 	) {
 	}
 
 	/** @return list<string>|null the busy sessions, described; null when this database is not checked */
 	public function busy(): ?array {
-		$platform = $this->db->getDatabasePlatform();
 		$quiet = self::QUIET_SECONDS;
-		if ($platform instanceof \Doctrine\DBAL\Platforms\PostgreSQLPlatform) {
-			$rows = $this->db->fetchAllAssociative(
-				"SELECT pid AS id, usename AS dbuser, application_name AS app, client_addr::text AS host, state, query
+		$provider = $this->db->getDatabaseProvider();
+		if ($provider === IDBConnection::PLATFORM_POSTGRES) {
+			$sql = "SELECT pid AS id, usename AS dbuser, application_name AS app, host(client_addr) AS host, state, query
 				FROM pg_stat_activity
 				WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'
 					AND state IS NOT NULL AND (state <> 'idle' OR state_change > clock_timestamp() - interval '$quiet seconds')
-				ORDER BY pid");
-		} elseif ($platform instanceof \Doctrine\DBAL\Platforms\AbstractMySQLPlatform) {
-			$rows = $this->db->fetchAllAssociative(
-				"SELECT ID AS id, USER AS dbuser, '' AS app, HOST AS host, COMMAND AS state, INFO AS query
+				ORDER BY pid";
+		} elseif ($provider === IDBConnection::PLATFORM_MYSQL || $provider === IDBConnection::PLATFORM_MARIADB) {
+			$sql = "SELECT ID AS id, USER AS dbuser, '' AS app, HOST AS host, COMMAND AS state, INFO AS query
 				FROM information_schema.PROCESSLIST
 				WHERE DB = DATABASE() AND ID <> CONNECTION_ID() AND (COMMAND <> 'Sleep' OR TIME < $quiet)
-				ORDER BY ID");
+				ORDER BY ID";
 		} else {
 			return null;
 		}
-		return array_map(static function (array $r): string {
-			$who = array_filter([(string)$r['dbuser'], (string)$r['app'] !== '' ? 'application ' . $r['app'] : '', (string)$r['host']]);
+		$result = $this->db->executeQuery($sql);
+		$busy = [];
+		while (($r = $result->fetch()) !== false) {
+			/** @var array<string, mixed> $r */
+			$r = array_change_key_case($r, CASE_LOWER);
+			$who = array_filter([(string)$r['dbuser'], (string)$r['app'] !== '' ? 'application ' . (string)$r['app'] : '', (string)$r['host']]);
 			$query = trim((string)preg_replace('/\s+/', ' ', (string)($r['query'] ?? '')));
-			return sprintf('session %s (%s): %s%s', $r['id'], implode(', ', $who), $r['state'],
+			$busy[] = sprintf('session %s (%s): %s%s', (string)$r['id'], implode(', ', $who), (string)$r['state'],
 				$query !== '' ? ', ' . mb_strimwidth($query, 0, 60, '…') : '');
-		}, $rows);
+		}
+		$result->closeCursor();
+		return $busy;
 	}
 }
