@@ -41,7 +41,7 @@ All-in-One and hosted Nextcloud.
 
 NG Backup needs Nextcloud's background jobs on system cron (a real cron line, not only the setting).
 Read "Known limitations" in the README before you rely on it, and test a restore. Feedback is very
-welcome: use the "Share your experience" link on the admin page.
+welcome in the [issues](https://github.com/dillardblom/ng_backup/issues).
 
 Developed and sponsored by [Ensembia](https://www.ensembia.com). We can offer (paid) assistance if
 you need help with restoring a backup after a crash.]]></description>

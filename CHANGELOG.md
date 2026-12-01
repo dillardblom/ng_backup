@@ -21,6 +21,10 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
   server still offers them. Host keys have no fields in the form: they are read from the server
   and pinned with Test (or `occ backup:target:host-key`).
 
+### Removed
+- The "Share your experience" line at the top of the admin page. Feedback stays welcome in the
+  issues, where the experience report form remains.
+
 ## [1.1.1] - 2026-11-28
 
 ### Security

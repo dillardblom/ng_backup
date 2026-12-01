@@ -6,10 +6,6 @@
 	<div class="ng-backup">
 		<NcSettingsSection :name="t('ng_backup', 'NG Backup')"
 			:description="t('ng_backup', 'Encrypted, incremental backups of this Nextcloud (database, configuration and data). Backup locations are never mounted and are not visible in Files.')">
-			<p class="ngb-feedback">
-				{{ t('ng_backup', 'We would like to hear how NG Backup works for you, also when everything went fine.') }}
-				<a :href="feedbackUrl" target="_blank" rel="noopener noreferrer">{{ t('ng_backup', 'Share your experience ↗') }}</a>
-			</p>
 			<NcLoadingIcon v-if="!status" :size="32" />
 			<NcNoteCard v-if="error" type="error">{{ error }}</NcNoteCard>
 			<NcNoteCard v-if="status && !status.cron.ok" type="warning">
@@ -70,9 +66,6 @@ import Bin from './components/Bin.vue'
 import KeySetup from './components/KeySetup.vue'
 import Locations from './components/Locations.vue'
 import RestoreBrowser from './components/RestoreBrowser.vue'
-
-// Opens the experience report form in .github/ISSUE_TEMPLATE
-const feedbackUrl = 'https://github.com/dillardblom/ng_backup/issues/new?template=experience.yml'
 
 const repoUrl = 'https://github.com/dillardblom/ng_backup'
 const docs = [
@@ -148,14 +141,6 @@ onBeforeUnmount(() => clearTimeout(timer))
 .ng-backup :deep(.settings-section) {
 	width: min(1400px, 100% - var(--default-grid-baseline) * 7 * 2);
 	max-width: none;
-}
-.ngb-feedback {
-	color: var(--color-text-maxcontrast);
-	margin-bottom: 12px;
-}
-.ngb-feedback a {
-	color: var(--color-primary-element);
-	text-decoration: underline;
 }
 .ngb-docs li {
 	margin-bottom: 8px;
