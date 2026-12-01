@@ -20,6 +20,12 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
 - Editing an SFTP location says whether its host keys are pinned and, after a test, whether the
   server still offers them. Host keys have no fields in the form: they are read from the server
   and pinned with Test (or `occ backup:target:host-key`).
+- `occ backup:restore:full` waits, before it replaces the database, until no other session on the
+  database is busy (PostgreSQL, MySQL/MariaDB): a background job or an installation that was
+  already running when maintenance mode went on. A row such a process wrote in between made the
+  restore fail with a duplicate key (it was rolled back and could be run again). If a session is
+  still busy after 2 minutes, the restore stops without changing anything, names it, and switches
+  maintenance mode off again. On SQLite the restore already waited for the write lock.
 
 ### Removed
 - The "Share your experience" line at the top of the admin page. Feedback stays welcome in the

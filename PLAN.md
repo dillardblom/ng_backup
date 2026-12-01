@@ -576,7 +576,7 @@ in README "Known limitations":
   hieronder (lijst 1.1.0/1.2.0); dit is de volgorde waarin we ze oppakken.
   **1.2.0**
   1. Feedbackvraag weghalen (punt 9) — klaar 2026-12-01.
-  2. Volledige restore zonder andere schrijvers tijdens de database-restore (punt 13).
+  2. Volledige restore zonder andere schrijvers tijdens de database-restore (punt 13) — klaar 2026-12-01.
   3. Restore in de webinterface: sneller bladeren, rustigere tabel, terugzetten per gebruiker
      repareren (ook verwijderde bestanden en versies), Team-mappen (#32) (punt 11).
   4. Meerdere uploads tegelijk, met een instelling, standaard 2 (punt 3).
@@ -697,15 +697,22 @@ in README "Known limitations":
      af en toe met `duplicate key ... oc_activity_pkey`: een ander proces schreef een activiteit
      tussen het legen van de tabel en het terugzetten van de rijen. De restore faalt dan veilig
      (alles teruggedraaid, onderhoudsmodus blijft aan, opnieuw met `--force`), maar beter is het
-     te voorkomen. Te bouwen:
-     a. Na onderhoudsmodus aan en `--install-apps`: wachten tot er geen achtergrondtaak meer loopt
-        (`oc_jobs.reserved_at`), dan nog een paar seconden. Loopt er na ~2 minuten nog iets, dan
-        stoppen met de naam van de taak en het advies het later opnieuw te proberen.
-     b. PostgreSQL: per tabel `LOCK TABLE ... IN EXCLUSIVE MODE` vóór het legen (lezen kan nog,
-        schrijvers wachten tot de commit). MariaDB/MySQL niet: `LOCK TABLES` beëindigt de lopende
-        transactie; na stap a levert het weinig op.
-     c. Eerst uitzoeken welk proces in de test die activiteit schreef; schrijft de restore het zelf
-        (bijv. via `--install-apps`), dan helpen a en b niet en is een andere oplossing nodig.
+     te voorkomen.
+     Oorzaak (uitgezocht 2026-12-01): de installatie van de verse Nextcloud-container
+     (`occ maintenance:install` in de entrypoint) was nog bezig de voorbeeldbestanden van de admin
+     te kopiëren en hun rijen te schrijven, terwijl `occ status` al "installed: true" zei. Geen
+     achtergrondtaak, dus wachten op `oc_jobs` had niet geholpen; een `LOCK TABLE` op PostgreSQL ook
+     niet (dan schrijft de installatie haar rijen ná de restore in de teruggezette database, erger
+     dan de veilige rollback). Gebouwd (besluit 2026-12-01):
+     a. Vóór het vervangen van de database (na onderhoudsmodus aan en `--install-apps`) wacht de
+        restore tot geen andere sessie op de database bezig is (PostgreSQL `pg_stat_activity`,
+        MySQL/MariaDB `PROCESSLIST`; bezig = een opdracht, een open transactie of minder dan 5 s
+        stil). Na 2 minuten nog bezig: stoppen zonder iets te veranderen, de sessies noemen,
+        onderhoudsmodus weer uit. SQLite wachtte al op de schrijfvergrendeling.
+     b. De test wacht tot de entrypoint klaar is (Apache draait), niet alleen op "installed: true",
+        en test het wachten en het stoppen met een sessie die bezig blijft.
+     Grens: de database laat alleen sessies van Nextclouds eigen databasegebruiker zien (MySQL
+     zonder PROCESS-recht); een open transactie van een stille sessie ziet MySQL niet.
   14. **Host keys in de webinterface duidelijker** (besluit 2026-11-30, na de upgrade van nc01 naar 1.1.1):
      a. Knop **Test** bij een locatie: een draaiend wieltje (en de knop uitgeschakeld) zolang de test
         loopt. Een SFTP-test met het ophalen van de host keys duurt 5 s of langer; zonder teken dat er
