@@ -7,7 +7,7 @@ installations and hosted Nextcloud. (Choosing SMB as a storage backend is the on
 see "Storage backend experiences" below — that requirement comes from files_external, not from
 ng_backup, and applies to any Nextcloud app that writes to an SMB share.)
 
-**Status: 1.1.0, stable.** Disaster recovery has been tested on real installations (see "Tested
+**Status: 1.1.1, stable.** Disaster recovery has been tested on real installations (see "Tested
 disaster recoveries" below). See "Known limitations" below, `PLAN.md` for the design and
 `docs/HOWTO.md` for a step-by-step guide from setup to a tested restore. Server lost? See
 `docs/DISASTER-RECOVERY.md`.
@@ -303,15 +303,29 @@ What is planned, without dates. Ideas and votes are welcome in the
 a 👍 on its issue helps decide what comes first.
 
 **1.2.0**
+- A full restore makes sure nothing else writes to the database while it puts the tables back.
+- Restore in the web interface: faster browsing through a restore point, a cleaner table, and
+  fixes for restoring the files of one user (including deleted files and versions) and of
+  Team folders ([#32](https://github.com/dillardblom/ng_backup/issues/32)).
 - Faster backups over a long line: several uploads at the same time, with a setting
   (2 by default) to suit the server and the size of the backup.
+- Only the database from a restore point, with `occ` (no web interface): export one or more
+  tables to a local directory to look something up, or put chosen tables back into the running
+  instance in maintenance mode. For example the app settings after an update that went wrong.
 
-**Later**
+**1.3.0**
+- Faster SMB locations: larger blocks, and reading ahead during a restore.
+- A support button in the app: NG Backup stays open source and free to use; support is optional,
+  through Nextcloud enterprise support or directly from Ensembia.
 - A full restore onto the existing installation, without first installing a fresh Nextcloud, in a
   restore mode of its own instead of maintenance mode, so that it can also run from the web
   interface (for hosted Nextcloud without shell access).
-- Users restoring their own files from the Files app.
-- Primary object storage and External Storage mounts (see Known limitations).
+
+**Later**
+- Users restoring their own files from the Files app, if the administrator turns it on (off by
+  default). Users can only read the backups, never change or remove them.
+- Folders mounted through the External storage app (SFTP, SMB, WebDAV, S3, local or NFS), optional
+  per mount, and primary object storage (see Known limitations).
 - An option not to keep the backup key on the location (the recovery kit is then the only copy).
 
 ## Known limitations
