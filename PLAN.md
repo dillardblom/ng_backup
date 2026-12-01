@@ -572,6 +572,39 @@ in README "Known limitations":
 - **Polish:** `target:add` toonde bij het eerste indexbestand al "about 642 min left" (S3,
   4.568 bestanden, daarna binnen een minuut klaar): een schatting pas na ~5% of na meer dan
   een paar bestanden.
+- **Overzicht en volgorde per versie (besluit 2026-12-01).** De details staan bij de genummerde punten
+  hieronder (lijst 1.1.0/1.2.0); dit is de volgorde waarin we ze oppakken.
+  **1.2.0**
+  1. Feedbackvraag weghalen (punt 9) — klaar 2026-12-01.
+  2. Volledige restore zonder andere schrijvers tijdens de database-restore (punt 13).
+  3. Restore in de webinterface: sneller bladeren, rustigere tabel, terugzetten per gebruiker
+     repareren (ook verwijderde bestanden en versies), Team-mappen (#32) (punt 11).
+  4. Meerdere uploads tegelijk, met een instelling, standaard 2 (punt 3).
+  5. Alleen de database terughalen, CLI-only (punt 10).
+  Klaar: host keys in de webinterface duidelijker (punt 14, 2026-12-01).
+  **1.3.0**
+  6. SMB sneller (punt 7; doorgeschoven van 1.2.0, besluit 2026-12-01).
+  7. Support-knop in de app (punt 12).
+  8. Volledige restore op de draaiende installatie, in een eigen restore-modus (zie onder "Doorgeschoven
+     naar v1.3.0").
+  **Later (uit te werken, geen versie)**
+  9. **Zelfbediening voor gebruikers** (eigen bestanden terugzetten vanuit de Files-app). Eisen (besluit
+     2026-12-01): een instelling op de beheerpagina, standaard **uit**; een gebruiker kan alleen
+     **lezen** (bladeren en terugzetten naar zijn eigen bestanden), nooit backups wijzigen, verwijderen,
+     pinnen of de opruiming beïnvloeden. Uiterst voorzichtig: ook een bug of ransomware die namens de
+     gebruiker handelt mag geen backup kunnen muteren; een aparte beveiligingsreview vóór het bouwen.
+     Pas na de volledige restore op de draaiende installatie: eerst de restorekant goed afgeschermd.
+  10. **Externe opslag meenemen** (§3.4): koppelingen van External storage (SFTP, SMB, WebDAV, S3,
+     lokaal/NFS) en primaire object storage, via de opslaglaag van Nextcloud. Externe koppelingen
+     standaard niet, per koppeling aan te zetten. Nu: niet ondersteund en zonder waarschuwing
+     overgeslagen (README "Known limitations").
+  11. De sleutel niet op de locatie opslaan (kit als enige kopie, met waarschuwing).
+  12. Automatische export per gebruiker in het gewone schema.
+  13. Backlog uit de pre-beta review (geheugen bij zeer grote installaties, twee servers op één
+     locatie, echte sleutelrotatie, wachtwoorden niet op de opdrachtregel, packs zonder index).
+  14. Open besluit: is de bevestigingscode van de kit dubbelop?
+  **Doorlopend:** de README (status, roadmap, Known limitations) bijwerken bij elke release en elke
+  wijziging in deze volgorde, op `main` én op de werkbranch.
 - **1.1.0** (geen harde datum: een week was een voorzet, langer mag; de releasefrequentie mag omlaag,
   besluit 2026-11-06):
   **Betere melding voor namen die een snapshot niet kan bevatten** (backslash, stuurteken, geen UTF-8):
@@ -620,21 +653,21 @@ in README "Known limitations":
      bestaande locatie (voor bestaande gebruikers verandert er niets).
   5. **Locaties na elkaar laten starten** in plaats van tegelijk: twee runs die dezelfde schijven
      lezen zijn samen niet sneller (gezien op nc01); wachtende runs zichtbaar als "queued".
-  7. **SMB sneller** (gemeten 2026-10-21): lokaal netwerk zonder vertraging (Samba-container op de
+  7. **SMB sneller** — **naar 1.3.0** (besluit 2026-12-01) (gemeten 2026-10-21): lokaal netwerk zonder vertraging (Samba-container op de
      laptop, 1,8 GB) back-up 24,9 MB/s, restore 27,6 MiB/s; vanaf Canada naar de Storage Box (130 ms)
      2,6 MiB/s, omdat SMB per blok op het antwoord wacht. Grotere schrijfblokken, en vooruitlezen
      bij een restore zoals SFTP (IReadsAhead) of meerdere packs tegelijk. Een NAS met 1 Gbit haalt
      ~110 MB/s: daar is winst.
      Ook de index: `target:add` over SMB vanaf Canada haalt ~1 indexbestand per seconde (4.927
      bestanden ~85 min), want SMB krijgt geen `getMany()` met verzoeken tegelijk zoals S3 en SFTP.
-  6. **Notitie achteraf bij een restorepunt**, te wijzigen in de lijst. Het label in de snapshot
+  6. **Notitie achteraf bij een restorepunt** — **klaar in 1.1.0** (`occ backup:note`, restorepagina), te wijzigen in de lijst. Het label in de snapshot
      is versleuteld en ligt vast; de notitie apart op de locatie bewaren (bijv. in de catalogus),
      zodat een nieuwe server na een DR hem ook ziet.
-  8. **Herstelpunt vastpinnen** (besluit 2026-10-25): een herstelpunt dat het bewaarbeleid
+  8. **Herstelpunt vastpinnen** — **klaar in 1.1.0** (`occ backup:pin`, restorepagina) (besluit 2026-10-25): een herstelpunt dat het bewaarbeleid
      nooit opruimt (bijv. "vóór de upgrade naar NC 35"), in de lijst en met
      `occ backup:pin <snapshot>` / `--unpin`. Op de locatie bewaren (catalogus), zodat de
      opschoning het ziet, ook na een DR; vastgepinde punten tellen niet mee in last/daily/weekly.
-  9. **Feedbackvraag weghalen in 1.2.0** (besluit 2026-11-07, niet in 1.1.0): de regel "We would like
+  9. **Feedbackvraag weghalen in 1.2.0** — **klaar** (2026-12-01) (besluit 2026-11-07, niet in 1.1.0): de regel "We would like
      to hear how NG Backup works for you ... Share your experience" in de beheerpagina blijft tot
      dan staan. Er komt weinig feedback bij zo'n 150 downloads per versie; geen bericht is goed
      bericht. Het formulier (`experience.yml`) in de issues blijft.
@@ -657,7 +690,8 @@ in README "Known limitations":
   12. **Support-knop in de app** (besluit 2026-11-25), voor **1.3.0**: een knop op de pagina in
      Nextcloud met uitleg dat de code open source en vrij te gebruiken blijft, dat support optioneel
      is en te koop via Nextcloud (enterprise support) of rechtstreeks bij Ensembia, en een link naar
-     de NG Backup-supportpagina op de website.
+     de NG Backup-supportpagina op de website. Overwegen (2026-12-01): daarbij ook een link naar de
+     repository en de vraag om een ster in de app store.
   13. **Volledige restore: geen andere schrijvers tijdens de database-restore** (besluit 2026-11-28).
      Aanleiding: in CI (`full-restore-roundtrip.sh 35-apache sqlite to-pgsql`) faalde de restore
      af en toe met `duplicate key ... oc_activity_pkey`: een ander proces schreef een activiteit
@@ -770,8 +804,9 @@ in README "Known limitations":
 - **Open:** of de bevestigingscode van de kit dubbelop is (nog niet over besloten).
 
 Doorgeschoven naar **v1.3.0** (fase 3, niet meer fase 2): in-place volledige restore
-(eigen restore-modus i.p.v. onderhoudsmodus) en zelfbediening voor gebruikers (eigen bestanden
-terugzetten vanuit de Files-app).
+(eigen restore-modus i.p.v. onderhoudsmodus). Zelfbediening voor gebruikers (eigen bestanden
+terugzetten vanuit de Files-app) staat sinds 2026-12-01 onder "Later", met eisen: zie het overzicht
+per versie.
 
 **Let op (ontdekt 2026-10-05):** Nextcloud's eigen `info.xsd` staat voor `<version>` alleen
 `[0-9]+(\.[0-9]+){0,2}` toe — geen `-alpha`/`-beta`/`-rc`-achtervoegsel. De stabiliteitsaanduiding
