@@ -1,0 +1,58 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\NgBackup\Tests\Unit\Service;
+
+use OCA\NgBackup\Service\RestoreService;
+use OCA\NgBackup\Service\TeamFolders;
+use PHPUnit\Framework\TestCase;
+
+class RestoreKindTest extends TestCase {
+	private function service(): RestoreService {
+		// Team folders 3 (on the root storage) and 7 (separate storage) exist here, 9 and 30 do not
+		$teams = (new \ReflectionClass(TeamFolders::class))->newInstanceWithoutConstructor();
+		(new \ReflectionProperty(TeamFolders::class, 'known'))->setValue($teams, [
+			3 => ['mountPoint' => 'Team A', 'rootId' => 30, 'separate' => false],
+			7 => ['mountPoint' => 'Team B', 'rootId' => 70, 'separate' => true],
+			9 => null,
+			30 => null,
+		]);
+		$s = (new \ReflectionClass(RestoreService::class))->newInstanceWithoutConstructor();
+		(new \ReflectionProperty(RestoreService::class, 'teamFolders'))->setValue($s, $teams);
+		return $s;
+	}
+
+	public function testKinds(): void {
+		$s = $this->service();
+		$this->assertSame('files', $s->restoreKind('data/alice/files'));
+		$this->assertSame('files', $s->restoreKind('data/alice/files/Docs/a.txt'));
+		$this->assertSame('trash', $s->restoreKind('data/alice/files_trashbin/files'));
+		$this->assertSame('trash', $s->restoreKind('data/alice/files_trashbin/files/a.txt.d1700000000'));
+		$this->assertNull($s->restoreKind('data/alice/files_trashbin/versions'));
+		$this->assertSame('versions', $s->restoreKind('data/alice/files_versions/Docs/a.txt.v1700000000'));
+		$this->assertNull($s->restoreKind('data/alice'));
+		$this->assertNull($s->restoreKind('data/alice/cache'));
+		$this->assertNull($s->restoreKind('data/alice/files/../../config'));
+		$this->assertSame('team', $s->restoreKind('data/__groupfolders/3'));
+		$this->assertSame('team', $s->restoreKind('data/__groupfolders/3/files/x'));
+		$this->assertNull($s->restoreKind('data/__groupfolders/7'), 'with separate storage only its files folder');
+		$this->assertNull($s->restoreKind('data/__groupfolders/7/trash'));
+		$this->assertSame('team', $s->restoreKind('data/__groupfolders/7/files'));
+		$this->assertNull($s->restoreKind('data/__groupfolders/9/x'), 'a Team folder that is not here');
+		$this->assertNull($s->restoreKind('data/__groupfolders/trash/3'));
+		$this->assertNull($s->restoreKind('data/__groupfolders/30/x'));
+	}
+
+	public function testDeletedAndVersionNames(): void {
+		$t = 1700000000;
+		$d = date('Y-m-d H.i.s', $t);
+		$this->assertSame("report (deleted $d).odt", RestoreService::deletedName("report.odt.d$t"));
+		$this->assertSame("Folder (deleted $d)/sub/a.txt", RestoreService::deletedName("Folder.d$t/sub/a.txt"));
+		$this->assertSame("v1.2 (deleted $d)/a.txt", RestoreService::deletedName("v1.2.d$t/a.txt"));
+		$this->assertSame("noext (deleted $d)", RestoreService::deletedName("noext.d$t"));
+		$this->assertSame("Docs/report (version $d).odt", RestoreService::versionName("Docs/report.odt.v$t"));
+		$this->assertSame('Docs/plain.txt', RestoreService::versionName('Docs/plain.txt'));
+		$this->assertSame(".hidden (version $d)", RestoreService::versionName(".hidden.v$t"));
+	}
+}

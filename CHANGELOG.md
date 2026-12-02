@@ -13,7 +13,22 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
 
 ## [1.2.0] - Unreleased
 
+### Added
+- Restore deleted files and older versions of a user, in the web interface and with
+  `occ backup:restore` (`data/<user>/files_trashbin/files/...`, `data/<user>/files_versions/...`).
+  They go into a new folder in the user's files, "Restored <date> (deleted files)" or
+  "Restored <date> (versions)", with the time they were deleted or saved in their names.
+- Restore the files of a Team folder, in the web interface and with `occ backup:restore`, in all
+  three modes (#32). NG Backup writes through the files of a member who can change files in the
+  Team folder (the administrator who started the restore, if they are one), so versions and the
+  trash work as for user files.
+
 ### Changed
+- Browsing a restore point in the web interface is fast after the first folder: the folder
+  listings of the last 5 restore points opened are kept in NG Backup's app data (left out of
+  backups) instead of reading the restore point's file list from the location for every folder.
+- The folders and files of a restore point are shown in a table without lines, with size, number
+  of files and modification time.
 - The Test button of a location shows a spinner and cannot be clicked again while the test runs;
   with the host key check it takes 5 seconds or more. "Connect and add" and "Connect and save"
   show one too.

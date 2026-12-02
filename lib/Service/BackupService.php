@@ -452,6 +452,7 @@ final class BackupService {
 		$instanceId = $this->config->getSystemValueString('instanceid');
 		$exclude = [
 			"data/appdata_$instanceId/preview",
+			"data/appdata_$instanceId/ng_backup/" . BrowseCache::FOLDER,
 			"data/updater-$instanceId",
 			'data/nextcloud.log',
 			'data/nextcloud.log.*',

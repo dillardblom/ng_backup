@@ -38,6 +38,12 @@ file cache stay correct. Modes:
   new-folder  (default) into "Restored <date>/<same path>" in the user's files; nothing existing is touched
   merge       into the original place; overwritten files keep their old content as a version
   replace     like merge, and files that are not in the snapshot are moved to the trash
+The same for the files of a Team folder (data/__groupfolders/<id>/..., or .../<id>/files/... with
+separate storage): written through the files of a member who can change files in it.
+Deleted files (data/<user>/files_trashbin/files/...) and older versions
+(data/<user>/files_versions/...) go into a new folder in the user's files only:
+"Restored <date> (deleted files)" or "Restored <date> (versions)", with the time they were
+deleted or saved in their names.
 
 Examples:
   occ backup:restore offsite 537bf7e9... data/alice/files/Documents

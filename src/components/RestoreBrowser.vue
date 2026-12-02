@@ -4,7 +4,7 @@
 -->
 <template>
 	<NcSettingsSection :name="t('ng_backup', 'Restore')"
-		:description="t('ng_backup', 'Pick a restore point and a user folder or file. Restores run in the background and go through Nextcloud, so overwritten files keep their old content as a version and removed files go to the trash.')">
+		:description="t('ng_backup', 'Pick a restore point and a folder or file: a user\'s files, deleted files (files_trashbin) or older versions (files_versions), or a Team folder (__groupfolders). Restores run in the background and go through Nextcloud, so overwritten files keep their old content as a version and removed files go to the trash.')">
 		<div class="ngb-row">
 			<NcSelect v-model="target" :options="status.targets" label="name" :input-label="t('ng_backup', 'Location')" :clearable="false" />
 			<NcSelect v-if="target" v-model="snapshot" :options="snapshots" label="displayLabel" class="ngb-snapshot" :input-label="t('ng_backup', 'Restore point')" :clearable="false" />
@@ -26,19 +26,40 @@
 				</template>
 			</div>
 			<NcLoadingIcon v-if="loading" />
-			<ul v-else class="ngb-entries">
-				<li v-for="item in items" :key="item.name" :class="{ selected: selected === join(item.name) }">
-					<NcButton v-if="item.type === 'dir'" variant="tertiary" @click="open(join(item.name))">📁 {{ item.name }}/</NcButton>
-					<span v-else class="ngb-file">📄 {{ item.name }}</span>
-					<span class="ngb-muted">{{ formatSize(item.size) }}{{ item.type === 'dir' ? ' · ' + item.files + ' files' : '' }}</span>
-					<NcButton v-if="restorable(join(item.name))" variant="tertiary" @click="selected = join(item.name)">{{ t('ng_backup', 'Select') }}</NcButton>
-				</li>
-			</ul>
-			<NcButton v-if="restorable(path) && path !== selected" variant="tertiary" @click="selected = path">{{ t('ng_backup', 'Select this folder') }}</NcButton>
+			<div v-else-if="items.length" class="ngb-table-wrap">
+				<table class="ngb-entries">
+					<thead>
+						<tr>
+							<th>{{ t('ng_backup', 'Name') }}</th>
+							<th class="ngb-num">{{ t('ng_backup', 'Size') }}</th>
+							<th class="ngb-num">{{ t('ng_backup', 'Files') }}</th>
+							<th>{{ t('ng_backup', 'Modified') }}</th>
+							<th><span class="hidden-visually">{{ t('ng_backup', 'Actions') }}</span></th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr v-for="item in items" :key="item.name" :class="{ selected: selected === join(item.name) }">
+							<td>
+								<NcButton v-if="item.type === 'dir'" variant="tertiary" @click="open(join(item.name))">📁 {{ item.name }}</NcButton>
+								<span v-else class="ngb-file">📄 {{ item.name }}</span>
+							</td>
+							<td class="ngb-num ngb-muted">{{ formatSize(item.size) }}</td>
+							<td class="ngb-num ngb-muted">{{ item.type === 'dir' ? item.files : '' }}</td>
+							<td class="ngb-muted">{{ item.mtime ? formatDateTime(item.mtime) : '' }}</td>
+							<td>
+								<NcButton v-if="item.restore" variant="tertiary" @click="select(join(item.name), item.restore)">{{ t('ng_backup', 'Select') }}</NcButton>
+							</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
+			<p v-else class="ngb-muted">{{ t('ng_backup', 'This folder is empty.') }}</p>
+			<NcButton v-if="here && path !== selected" variant="tertiary" @click="select(path, here)">{{ t('ng_backup', 'Select this folder') }}</NcButton>
 
 			<div v-if="selected" class="ngb-restore">
 				<p>{{ t('ng_backup', 'Selected: {path}, from the restore point of {date}', { path: selected, date: snapshotLabel(snapshot) }) }}</p>
-				<NcCheckboxRadioSwitch v-for="m in modes" :key="m.id" v-model="mode" :value="m.id" type="radio" name="ngb-mode">{{ m.label }}</NcCheckboxRadioSwitch>
+				<p v-if="kindNote" class="ngb-muted">{{ kindNote }}</p>
+				<NcCheckboxRadioSwitch v-for="m in availableModes" :key="m.id" v-model="mode" :value="m.id" type="radio" name="ngb-mode">{{ m.label }}</NcCheckboxRadioSwitch>
 				<NcButton variant="primary" :disabled="busy" @click="restore">{{ t('ng_backup', 'Restore') }}</NcButton>
 			</div>
 		</template>
@@ -87,7 +108,22 @@ const marking = ref(false)
 
 const snapshotLabel = (s) => (s.pinned ? '📌 ' : '') + formatDateTime(s.createdAt) + (s.label ? ' – ' + s.label : '') + (s.note ? ' – ' + s.note : '')
 const join = (name) => path.value + '/' + name
-const restorable = (p) => /^data\/[^/]+\/files(\/.*)?$/.test(p)
+// What the open folder and the selection restore to (files, trash, versions, team), from the server
+const here = ref(null)
+const selectedKind = ref(null)
+function select(p, kind) {
+	selected.value = p
+	selectedKind.value = kind
+	if (kind === 'trash' || kind === 'versions') {
+		mode.value = 'new-folder'
+	}
+}
+const availableModes = computed(() => (selectedKind.value === 'trash' || selectedKind.value === 'versions') ? modes.slice(0, 1) : modes)
+const kindNote = computed(() => ({
+	trash: t('ng_backup', 'Deleted files: they go into a new folder "Restored {date} (deleted files)" in the user\'s files, with the time they were deleted in their names. The trash itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
+	versions: t('ng_backup', 'Older versions: they go into a new folder "Restored {date} (versions)" in the user\'s files, with the time of each version in its name. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
+	team: t('ng_backup', 'Team folder: written through the files of a member who can change files in it (you, if you are one), so versions and the trash work as for user files.'),
+})[selectedKind.value] ?? '')
 const crumbs = computed(() => {
 	const parts = path.value.split('/').slice(1)
 	return parts.map((name, i) => ({ name, path: ['data', ...parts.slice(0, i + 1)].join('/') }))
@@ -128,10 +164,13 @@ async function open(p) {
 		return
 	}
 	path.value = p
+	here.value = null
 	loading.value = true
 	error.value = ''
 	try {
-		items.value = await api.browse(target.value.id, snapshot.value.id, p)
+		const listing = await api.browse(target.value.id, snapshot.value.id, p)
+		items.value = listing.items
+		here.value = listing.restore
 	} catch (e) {
 		error.value = e.message
 	} finally {
@@ -161,9 +200,14 @@ async function restore() {
 .ngb-marks { align-items: flex-end; }
 .ngb-note { max-width: 360px; }
 .ngb-crumbs { display: flex; align-items: center; flex-wrap: wrap; }
-.ngb-entries li { display: flex; align-items: center; gap: 12px; min-height: 36px; }
-.ngb-entries li.selected { background: var(--color-primary-element-light); border-radius: var(--border-radius); }
-.ngb-file { padding-inline-start: 12px; }
+.ngb-table-wrap { overflow-x: auto; }
+.ngb-entries { border-collapse: collapse; width: 100%; max-width: 900px; }
+.ngb-entries th { text-align: start; font-weight: normal; color: var(--color-text-maxcontrast); padding: 4px 8px; }
+.ngb-entries td { padding: 0 8px; height: 40px; border: none; }
+.ngb-entries .ngb-num { text-align: end; white-space: nowrap; }
+.ngb-entries tbody tr:hover { background: var(--color-background-hover); }
+.ngb-entries tr.selected { background: var(--color-primary-element-light); }
+.ngb-file { padding-inline-start: 12px; overflow-wrap: anywhere; }
 .ngb-muted { color: var(--color-text-maxcontrast); }
 .ngb-restore { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-width: 700px; }
 </style>

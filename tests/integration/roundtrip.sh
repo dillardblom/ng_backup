@@ -31,6 +31,25 @@ $X sh -c "OC_PASS='Roundtrip-pw-2026' php occ user:add --password-from-env $U >/
 $X sh -c "mkdir -p $DATA/$U/files/Docs/Sub $DATA/$U/files/Docs/Empty/Nested $DATA/$U/files/Hollow && touch -d @1700000000 $DATA/$U/files/Hollow && for i in 1 2 3 4 5; do head -c 300000 /dev/urandom > $DATA/$U/files/Docs/f\$i.bin; done; echo hello > $DATA/$U/files/Docs/Sub/note.txt; head -c 6000000 /dev/urandom > $DATA/$U/files/big.bin; head -c 40000000 /dev/urandom > $DATA/$U/files/large.bin"
 $X sh -c "touch -d @1600000000 $DATA/$U/files/Docs/Sub $DATA/$U/files/Docs"
 occ files:scan "$U" >/dev/null
+# Through Nextcloud (WebDAV), so that they are a real version, a real deleted file and a real Team folder
+dav() { # method path [data]
+	$X curl -sf -u "$U:Roundtrip-pw-2026" -X "$1" ${3+--data-binary "$3"} "http://localhost/remote.php/dav/files/$U/$(php -r 'echo implode("/", array_map("rawurlencode", explode("/", $argv[1])));' "$2")"
+}
+dav MKCOL Hist >/dev/null || fail "new folder through WebDAV"
+dav PUT Hist/versioned.txt "version one" >/dev/null || fail "upload through WebDAV"
+sleep 1
+dav PUT Hist/versioned.txt "version two" >/dev/null || fail "overwrite through WebDAV"
+dav PUT gone.txt "deleted one" >/dev/null && dav DELETE gone.txt >/dev/null || fail "delete through WebDAV"
+$X sh -c "ls $DATA/$U/files_versions/Hist/ | grep -q '^versioned.txt.v'" || fail "no version of versioned.txt"
+$X sh -c "ls $DATA/$U/files_trashbin/files/ | grep -q '^gone.txt.d'" || fail "gone.txt is not in the trash"
+# A Team folder (the groupfolders app) the user can write in
+for i in 1 2 3; do occ app:install groupfolders >/dev/null 2>&1 || occ app:enable groupfolders >/dev/null 2>&1 && break; sleep 20; done
+occ app:list --output=json | grep '"groupfolders"' >/dev/null || fail "the Team folders app could not be installed"
+GF=$(occ groupfolders:create "Team NGB" | tr -dc '0-9')
+occ group:add ngbteam >/dev/null; occ group:adduser ngbteam "$U" >/dev/null
+occ groupfolders:group "$GF" ngbteam write share delete >/dev/null || fail "Team folder for the group"
+dav PUT "Team NGB/plan.txt" "team one" >/dev/null || fail "upload into the Team folder"
+dav PUT "Team NGB/team-gone.txt" "team gone" >/dev/null || fail "upload into the Team folder"
 SUM_BEFORE=$($X sh -c "cd $DATA/$U/files && find . -type f -print0 | sort -z | xargs -0 md5sum")
 
 occ backup:run ci -l first >/dev/null || fail "first backup"
@@ -62,6 +81,32 @@ $X sh -c "test -d $DATA/$U/files/Hollow" || fail "the empty folder did not come 
 occ backup:restore ci "$SNAP" "data/$U/files/Docs" -m replace >/dev/null || fail "restore replace"
 $X sh -c "test -d $DATA/$U/files/Docs/Empty/Nested" || fail "replace did not bring back the empty folder, or moved it to the trash"
 ok "empty folders: restored in each mode, by themselves and shown when browsing"
+
+# Deleted files and older versions: into a new folder, the time in their names
+occ backup:restore ci "$SNAP" "data/$U/files_trashbin/files" -m merge >/dev/null 2>&1 && fail "deleted files were restored with merge"
+occ backup:restore ci "$SNAP" "data/$U/files_trashbin/files" >/dev/null || fail "restore of the deleted files"
+[ "$($X sh -c "find '$DATA/$U/files' -path '*/Restored * (deleted files)/gone (deleted *).txt' -exec cat {} +")" = "deleted one" ] || fail "the deleted file is not back as 'gone (deleted <date>).txt'"
+occ backup:restore ci "$SNAP" "data/$U/files_versions/Hist" >/dev/null || fail "restore of the older versions"
+[ "$($X sh -c "find '$DATA/$U/files' -path '*/Restored * (versions)/Hist/versioned (version *).txt' -exec cat {} +")" = "version one" ] || fail "the older version is not back as 'Hist/versioned (version <date>).txt'"
+[ "$(dav GET 'Hist/versioned.txt')" = "version two" ] || fail "restoring versions changed the current file"
+ok "deleted files and older versions: into a new folder, with their time in the name"
+
+# Team folder: through the files of a member, in place, with versions and the trash
+GF_ROOT="data/__groupfolders/$GF"
+occ backup:browse ci "$SNAP" "$GF_ROOT" | grep "plan.txt" >/dev/null || GF_ROOT="$GF_ROOT/files"
+occ backup:browse ci "$SNAP" "$GF_ROOT" | grep "plan.txt" >/dev/null || fail "the Team folder's files are not in the restore point"
+dav PUT "Team NGB/plan.txt" "team two" >/dev/null && dav DELETE "Team NGB/team-gone.txt" >/dev/null && dav PUT "Team NGB/extra.txt" "extra" >/dev/null || fail "change the Team folder"
+occ backup:restore ci "$SNAP" "$GF_ROOT" -m replace >/dev/null || fail "restore of the Team folder (replace)"
+[ "$(dav GET 'Team NGB/plan.txt')" = "team one" ] || fail "the Team folder's file did not come back"
+[ "$(dav GET 'Team NGB/team-gone.txt')" = "team gone" ] || fail "the deleted file in the Team folder did not come back"
+dav GET 'Team NGB/extra.txt' >/dev/null 2>&1 && fail "replace left a file that is not in the restore point in the Team folder"
+occ backup:restore ci "$SNAP" "$GF_ROOT/plan.txt" >/dev/null || fail "restore of a Team folder file into a new folder"
+[ "$(dav GET "Team NGB/$($X sh -c "cd '$DATA/__groupfolders/$GF' && ls -d files/Restored* Restored* 2>/dev/null | head -1 | sed 's#^files/##'")/plan.txt")" = "team one" ] \
+	|| fail "the Team folder file is not in a Restored folder inside the Team folder"
+ok "Team folder: restored in place (replace) and into a new folder, through a member"
+$X sh -c "ls $DATA/appdata_*/ng_backup/browse/*.gz" >/dev/null || fail "browsing did not keep its folder listings"
+ok "browsing keeps its folder listings"
+
 $X sh -c "rm -rf '$DATA/$U/files/Restored '*" ; occ files:scan "$U" >/dev/null
 SUM_AFTER=$($X sh -c "cd $DATA/$U/files && find . -type f -print0 | sort -z | xargs -0 md5sum")
 [ "$SUM_BEFORE" = "$SUM_AFTER" ] || fail "files differ after restore: $(diff <(echo "$SUM_BEFORE") <(echo "$SUM_AFTER") | cut -c1-120)"
@@ -218,7 +263,7 @@ ok "database dump and restore"
 occ backup:retention --last=1 --daily=0 --weekly=0 --monthly=0 >/dev/null
 # A pinned restore point stays, and a note can change afterwards.
 FIRST=$(occ backup:list ci | awk -F'|' '!f && / first /{gsub(/ /,"",$3); print $3; f=1}')
-occ backup:pin ci "$FIRST" >/dev/null || fail "pin"
+PIN_OUT=$(occ backup:pin ci "$FIRST" 2>&1) || fail "pin ($FIRST): $PIN_OUT"
 occ backup:note ci "$FIRST" "a note made later" >/dev/null || fail "note"
 occ backup:list ci | grep " first " | grep " yes " | grep "a note made later" >/dev/null || fail "pin and note not listed"
 occ backup:prune ci --dry-run | grep "would forget 1 " >/dev/null || fail "a pinned snapshot would be removed"

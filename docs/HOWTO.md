@@ -101,13 +101,23 @@ occ backup:browse offsite <snapshot>
 occ backup:restore offsite <snapshot> data/<uid>/files/Docs --mode=new-folder
 occ backup:restore offsite <snapshot> data/<uid>/files/Docs --mode=merge
 occ backup:restore offsite <snapshot> data/<uid>/files/Docs --mode=replace
+occ backup:restore offsite <snapshot> data/<uid>/files_trashbin/files
+occ backup:restore offsite <snapshot> data/<uid>/files_versions/Docs
+occ backup:restore offsite <snapshot> data/__groupfolders/<id>/files/Plans --mode=merge
 occ backup:restore offsite <snapshot> config --to-directory=/var/tmp/restore-config
 ```
 
-- `new-folder` (default): puts the files in "Restored <date>" next to the original. Safest choice.
-- `merge`: adds missing files, keeps current ones.
-- `replace`: overwrites the folder. Replaced files keep their old content as a version, and removed
-  files go to the trash.
+- `new-folder` (default): puts the files in "Restored <date>" in the user's files (or in the Team
+  folder). Nothing existing is changed. Safest choice.
+- `merge`: into the original place. Files that are there are overwritten and keep their old
+  content as a version; other files stay.
+- `replace`: like `merge`, and files that are not in the restore point go to the trash.
+- Deleted files (`files_trashbin/files`) and older versions (`files_versions`) of a user go into a
+  new folder only: "Restored <date> (deleted files)" or "Restored <date> (versions)", with the time
+  they were deleted or saved in their names, such as `report (version 2026-11-30 14.05.12).odt`.
+- Team folders: `data/__groupfolders/<id>/files/...` (or `data/__groupfolders/<id>/...` for a Team
+  folder without separate storage), in all three modes. NG Backup writes through the files of a
+  member who can change files in it, so versions and the trash work as for user files.
 - `--to-directory`: writes raw files to a local directory (for example `config/`).
 
 ## 6. Back up and restore one user

@@ -45,6 +45,8 @@ final class RestoreService {
 		private \OCP\IUserManager $users,
 		private \OCP\Encryption\IManager $encryption,
 		private \OCP\Files\IMimeTypeDetector $mimeTypes,
+		private BrowseCache $browseCache,
+		private TeamFolders $teamFolders,
 	) {
 	}
 
@@ -63,32 +65,16 @@ final class RestoreService {
 	 * @return list<array{name:string, type:string, size:int, mtime:int|null, files:int}>
 	 */
 	public function browse(Target $target, string $snapshotId, string $path = ''): array {
-		$prefix = trim($path, '/');
-		$prefix = $prefix === '' ? '' : $prefix . '/';
-		$children = [];
-		$repo = $this->targets->repository($target);
-		foreach ($repo->entries($snapshotId) as $e) {
-			if ($prefix !== '' && !str_starts_with($e['p'], $prefix)) {
-				continue;
-			}
-			$rest = substr($e['p'], strlen($prefix));
-			[$name, $more] = array_pad(explode('/', $rest, 2), 2, null);
-			$c = $children[$name] ?? ['name' => $name, 'type' => $more === null ? 'file' : 'dir', 'size' => 0, 'mtime' => null, 'files' => 0];
-			$c['size'] += $e['s'];
-			$c['files']++;
-			if ($more === null) {
-				$c['mtime'] = $e['m'];
-			}
-			$children[$name] = $c;
-		}
-		foreach ($repo->emptyDirs($snapshotId) as [$dir]) { // read along with the entries
-			if ($prefix === '' || str_starts_with($dir, $prefix)) {
-				$name = explode('/', substr($dir, strlen($prefix)), 2)[0];
-				$children[$name] ??= ['name' => $name, 'type' => 'dir', 'size' => 0, 'mtime' => null, 'files' => 0];
-			}
-		}
-		ksort($children, SORT_STRING);
-		return array_values($children);
+		// The listings come from the cache after the first folder; the location is only read to build it.
+		$repo = null;
+		return $this->browseCache->children($target, $snapshotId, trim($path, '/'),
+			function () use (&$repo, $target, $snapshotId): iterable {
+				$repo = $this->targets->repository($target);
+				return $repo->entries($snapshotId);
+			},
+			function () use (&$repo, $target, $snapshotId): iterable {
+				return ($repo ?? $this->targets->repository($target))->emptyDirs($snapshotId); // read along with the entries
+			});
 	}
 
 	/**
@@ -96,8 +82,8 @@ final class RestoreService {
 	 *
 	 * @return array{restored:int, trashed:int, target:string}
 	 */
-	public function restoreUserFiles(Target $target, string $snapshotId, string $logicalPath, string $mode = self::MODE_NEW_FOLDER, ?callable $progress = null, ?array &$skipped = null): array {
-		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $logicalPath, $mode, $progress, &$skipped) {
+	public function restoreUserFiles(Target $target, string $snapshotId, string $logicalPath, string $mode = self::MODE_NEW_FOLDER, ?callable $progress = null, ?array &$skipped = null, ?string $by = null): array {
+		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $logicalPath, $mode, $progress, &$skipped, $by) {
 			$last = time();
 			// Keep the lease alive while files are being written.
 			$beat = function (int $done, int $total, string $name) use ($refresh, $progress, &$last): void {
@@ -109,29 +95,83 @@ final class RestoreService {
 					$progress($done, $total, $name);
 				}
 			};
-			return $this->doRestoreUserFiles($target, $snapshotId, $logicalPath, $mode, $beat, $skipped);
+			return $this->doRestoreUserFiles($target, $snapshotId, $logicalPath, $mode, $beat, $skipped, $by);
 		});
 	}
 
+	/**
+	 * What a path in a restore point restores to through Nextcloud, or null when it cannot:
+	 * - files: data/<user>/files[/...], into the user's files (all modes);
+	 * - trash: data/<user>/files_trashbin/files[/...], the user's deleted files, into a new folder;
+	 * - versions: data/<user>/files_versions[/...], older versions of the user's files, into a new folder;
+	 * - team: the files of a Team folder that exists here, into it (all modes, see TeamFolders).
+	 */
+	public function restoreKind(string $path): ?string {
+		if (!Repository::isSafePath($path)) {
+			return null;
+		}
+		if (preg_match('#^data/__groupfolders/(\d+)(?:/|$)#', $path, $m)) {
+			$root = $this->teamFolders->sourceRoot((int)$m[1]);
+			return $root !== null && ($path === $root || str_starts_with($path, $root . '/')) ? 'team' : null;
+		}
+		if (preg_match('#^data/[^/]+/files(/.*)?$#', $path)) {
+			return 'files';
+		}
+		if (preg_match('#^data/[^/]+/files_trashbin/files(/.*)?$#', $path)) {
+			return 'trash';
+		}
+		if (preg_match('#^data/[^/]+/files_versions(/.*)?$#', $path)) {
+			return 'versions';
+		}
+		return null;
+	}
+
 	/** @param array<string, string>|null $skipped see Repository::restore() */
-	private function doRestoreUserFiles(Target $target, string $snapshotId, string $logicalPath, string $mode, ?callable $progress, ?array &$skipped): array {
-		if (!Repository::isSafePath($logicalPath) || !preg_match('#^data/([^/]+)/files(?:/(.*))?$#', $logicalPath, $m)) {
-			throw new \InvalidArgumentException('Expected a path like data/<user>/files/<folder or file>');
+	private function doRestoreUserFiles(Target $target, string $snapshotId, string $logicalPath, string $mode, ?callable $progress, ?array &$skipped, ?string $by): array {
+		$kind = $this->restoreKind($logicalPath);
+		if ($kind === 'trash' || $kind === 'versions') {
+			if ($mode !== self::MODE_NEW_FOLDER) {
+				throw new \InvalidArgumentException('Deleted files and older versions are restored into a new folder only (mode new-folder)');
+			}
+			return $this->restoreHistory($target, $snapshotId, $logicalPath, $kind, $progress, $skipped);
+		}
+		if ($kind === 'team') {
+			preg_match('#^data/__groupfolders/(\d+)#', $logicalPath, $m);
+			$id = (int)$m[1];
+			$root = (string)$this->teamFolders->sourceRoot($id);
+			[$base, $writer] = $this->teamFolders->writableFolder($id, $by);
+			return $this->restoreInto($target, $snapshotId, $base, $root, trim(substr($logicalPath, strlen($root)), '/'), null, $mode, $progress, $skipped,
+				'Team folder ' . $base->getName() . ' (written as ' . $writer . ')');
+		}
+		if ($kind !== 'files' || !preg_match('#^data/([^/]+)/files(?:/(.*))?$#', $logicalPath, $m)) {
+			throw new \InvalidArgumentException('Expected a path like data/<user>/files/..., data/<user>/files_trashbin/files/..., data/<user>/files_versions/... or the files of a Team folder (data/__groupfolders/<id>/...)');
 		}
 		[$uid, $rel] = [$m[1], trim($m[2] ?? '', '/')];
-		$userFolder = $this->root->getUserFolder($uid);
+		return $this->restoreInto($target, $snapshotId, $this->root->getUserFolder($uid), 'data/' . $uid . '/files', $rel, $uid, $mode, $progress, $skipped, $uid);
+	}
+
+	/**
+	 * Restore $root/$rel of the restore point into $base (a user's files or a Team folder).
+	 *
+	 * @param string|null $uid the user whose files these are; null for a Team folder (its files
+	 *                         encrypted by server-side encryption are then refused, per file)
+	 * @param array<string, string>|null $skipped see Repository::restore()
+	 * @return array{restored:int, trashed:int, target:string}
+	 */
+	private function restoreInto(Target $target, string $snapshotId, Folder $userFolder, string $root, string $rel, ?string $uid, string $mode, ?callable $progress, ?array &$skipped, string $label): array {
 		$repo = $this->targets->repository($target);
-		$source = 'data/' . $uid . '/files' . ($rel === '' ? '' : '/' . $rel);
+		$source = $root . ($rel === '' ? '' : '/' . $rel);
 
 		$entries = [];
 		$single = false;
 		// Server-side encryption (#33): the keys of the files, under files_encryption/keys/files/<same path>/.
-		$keysSource = 'data/' . $uid . '/files_encryption/keys/files' . ($rel === '' ? '' : '/' . $rel);
+		// (a Team folder: none, see restoreInto()'s $uid)
+		$keysSource = $uid === null ? "\0" : 'data/' . $uid . '/files_encryption/keys/files' . ($rel === '' ? '' : '/' . $rel);
 		$keyEntries = [];
-		$userPrefix = 'data/' . $uid . '/';
+		$userPrefix = dirname($root) . '/'; // data/<user>/, or the Team folder's own folder
 		$inUser = false;
 		foreach ($repo->entries($snapshotId) as $e) {
-			// Entries come depth first, so everything of this user is together: past it, stop.
+			// Entries come depth first, so everything of this user (Team folder) is together: past it, stop.
 			if (str_starts_with($e['p'], $userPrefix)) {
 				$inUser = true;
 			} elseif ($inUser) {
@@ -152,8 +192,8 @@ final class RestoreService {
 		$encrypted = [];
 		// With encryption on here, or keys in the restore point, a file can be encrypted even when
 		// its keys are missing (unreadable at the backup): writeFile() then refuses its bytes.
-		$this->sseContext = $keyEntries !== [] || $this->encryption->isEnabled();
-		if ($this->sseContext) {
+		$this->sseContext = $keyEntries !== [] || $this->encryption->isEnabled() || $uid === null;
+		if ($this->sseContext && $uid !== null) {
 			try {
 				$encrypted = EncryptedFiles::fromDump($repo, $snapshotId, $uid, $source);
 			} catch (\RuntimeException $e) {
@@ -214,7 +254,7 @@ final class RestoreService {
 			$sourceRel = $single ? '' : (string)$relPath;
 			try {
 				if (isset($encrypted[$sourceRel])) {
-					$this->writeEncryptedFile($repo, $uid, $userFolder, $dest, (string)$relPath, $entry,
+					$this->writeEncryptedFile($repo, (string)$uid, $userFolder, $dest, (string)$relPath, $entry,
 						$encrypted[$sourceRel], EncryptedFiles::keysOf($keyEntries, $sourceRel));
 				} else {
 					$this->writeFile($repo, $dest, (string)$relPath, $entry);
@@ -256,7 +296,89 @@ final class RestoreService {
 				$progress($restored, count($names), (string)$dir); // keeps the lease alive too
 			}
 		}
-		return ['restored' => $restored, 'trashed' => $trashed, 'target' => $uid . ':' . $userFolder->getRelativePath($dest->getPath())];
+		return ['restored' => $restored, 'trashed' => $trashed, 'target' => $label . ':' . $userFolder->getRelativePath($dest->getPath())];
+	}
+
+	/**
+	 * Deleted files (data/<user>/files_trashbin/files/...) or older versions
+	 * (data/<user>/files_versions/...) of a user, into a new folder in the user's files:
+	 * "Restored <date> (deleted files)" with "report (deleted <date>).odt", or
+	 * "Restored <date> (versions)" with "report (version <date>).odt", each in its own folder
+	 * path. Not back into the trash or the version history: those have their own records.
+	 *
+	 * @param array<string, string>|null $skipped see Repository::restore()
+	 * @return array{restored:int, trashed:int, target:string}
+	 */
+	private function restoreHistory(Target $target, string $snapshotId, string $logicalPath, string $kind, ?callable $progress, ?array &$skipped): array {
+		preg_match('#^data/([^/]+)/#', $logicalPath, $m);
+		$uid = $m[1];
+		$root = 'data/' . $uid . ($kind === 'trash' ? '/files_trashbin/files' : '/files_versions');
+		$repo = $this->targets->repository($target);
+		/** @var array<array-key, array{p:string, s:int, m:int, b:list<string>}> $found a file called "2026" is an integer key */
+		$found = [];
+		$userPrefix = 'data/' . $uid . '/';
+		$inUser = false;
+		foreach ($repo->entries($snapshotId) as $e) {
+			if (str_starts_with($e['p'], $userPrefix)) {
+				$inUser = true;
+			} elseif ($inUser) {
+				break;
+			}
+			if (($e['p'] === $logicalPath || str_starts_with($e['p'], $logicalPath . '/')) && str_starts_with($e['p'], $root . '/')) {
+				$found[$kind === 'trash' ? self::deletedName(substr($e['p'], strlen($root) + 1)) : self::versionName(substr($e['p'], strlen($root) + 1))] = $e;
+			}
+		}
+		if ($found === []) {
+			throw new NotFoundException("No files at $logicalPath in snapshot $snapshotId");
+		}
+		/** @psalm-suppress MissingDependency IRootFolder extends a private interface; the same as for $this->root elsewhere */
+		$userFolder = $this->root->getUserFolder($uid);
+		$dest = $this->ensureFolder($userFolder, 'Restored ' . date('Y-m-d H.i') . ($kind === 'trash' ? ' (deleted files)' : ' (versions)'));
+		// Encrypted by server-side encryption: refused per file (restore those raw with occ backup:restore -d)
+		$this->sseContext = true;
+		$this->cleaned = [];
+		$restored = 0;
+		foreach ($found as $relPath => $entry) {
+			try {
+				$this->writeFile($repo, $dest, (string)$relPath, $entry);
+			} catch (\OCA\NgBackup\Repository\RepositoryException|\OCA\NgBackup\Backend\BackendException|\OCA\NgBackup\Crypto\CryptoException $e) {
+				if ($skipped === null) {
+					throw $e;
+				}
+				$skipped[$entry['p']] = $e->getMessage();
+				continue;
+			}
+			$restored++;
+			if ($progress !== null) {
+				$progress($restored, count($found), (string)$relPath);
+			}
+		}
+		return ['restored' => $restored, 'trashed' => 0, 'target' => $uid . ':' . $userFolder->getRelativePath($dest->getPath())];
+	}
+
+	/** "Folder.d1700000000/sub/a.txt" → "Folder (deleted <date>)/sub/a.txt": the first part carries the time it was deleted. */
+	public static function deletedName(string $rel): string {
+		$parts = explode('/', $rel);
+		if (preg_match('/^(.+)\.d(\d{9,11})$/', $parts[0], $m)) {
+			$parts[0] = self::withSuffix($m[1], ' (deleted ' . date('Y-m-d H.i.s', (int)$m[2]) . ')', count($parts) === 1);
+		}
+		return implode('/', $parts);
+	}
+
+	/** "Docs/report.odt.v1700000000" → "Docs/report (version <date>).odt". */
+	public static function versionName(string $rel): string {
+		$parts = explode('/', $rel);
+		$last = count($parts) - 1;
+		if (preg_match('/^(.+)\.v(\d{9,11})$/', $parts[$last], $m)) {
+			$parts[$last] = self::withSuffix($m[1], ' (version ' . date('Y-m-d H.i.s', (int)$m[2]) . ')', true);
+		}
+		return implode('/', $parts);
+	}
+
+	/** The suffix before a file's extension ("report (x).odt"), after a folder's name. */
+	private static function withSuffix(string $name, string $suffix, bool $isFile): string {
+		$dot = strrpos($name, '.');
+		return $isFile && $dot !== false && $dot > 0 ? substr($name, 0, $dot) . $suffix . substr($name, $dot) : $name . $suffix;
 	}
 
 	/**

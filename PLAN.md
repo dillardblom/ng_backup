@@ -578,7 +578,7 @@ in README "Known limitations":
   1. Feedbackvraag weghalen (punt 9) — klaar 2026-12-01.
   2. Volledige restore zonder andere schrijvers tijdens de database-restore (punt 13) — klaar 2026-12-01.
   3. Restore in de webinterface: sneller bladeren, rustigere tabel, terugzetten per gebruiker
-     repareren (ook verwijderde bestanden en versies), Team-mappen (#32) (punt 11).
+     repareren (ook verwijderde bestanden en versies), Team-mappen (#32) (punt 11) — klaar 2026-12-02.
   4. Meerdere uploads tegelijk, met een instelling, standaard 2 (punt 3).
   5. Alleen de database terughalen, CLI-only (punt 10).
   Klaar: host keys in de webinterface duidelijker (punt 14, 2026-12-01).
@@ -687,6 +687,12 @@ in README "Known limitations":
      b. Een tabel zonder lijnen voor een rustiger weergave.
      c. Bestanden van één gebruiker terugzetten repareren, ook verwijderde bestanden en versies.
      d. Bestanden van Team-mappen terugzetten repareren (issue #32).
+     Gebouwd 2026-12-02: (a) mappenlijsten per herstelpunt in de app data (laatste 5, niet in de
+     backup); (b) tabel met grootte, aantal bestanden en datum; (c) prullenbak en versies van een
+     gebruiker naar een nieuwe map "Restored <datum> (deleted files|versions)", tijd in de naam;
+     (d) Team-mappen in alle drie de standen, geschreven via een lid met schrijfrecht (besluit
+     2026-12-02: alleen beheerders, leden komen mee met de zelfbediening). Nog niet: prullenbak en
+     versies van een Team-map zelf (`__groupfolders/<id>/trash|versions`).
   12. **Support-knop in de app** (besluit 2026-11-25), voor **1.3.0**: een knop op de pagina in
      Nextcloud met uitleg dat de code open source en vrij te gebruiken blijft, dat support optioneel
      is en te koop via Nextcloud (enterprise support) of rechtstreeks bij Ensembia, en een link naar

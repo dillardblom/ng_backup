@@ -386,17 +386,24 @@ final class AdminApiController extends Controller {
 
 	public function browse(int $targetId, string $snapshotId, string $path = ''): JSONResponse {
 		try {
-			return new JSONResponse($this->restore->browse($this->targets->get((string)$targetId), $snapshotId, $path));
+			$path = trim($path, '/');
+			$items = $this->restore->browse($this->targets->get((string)$targetId), $snapshotId, $path);
+			foreach ($items as &$item) {
+				$item['restore'] = $this->restore->restoreKind(($path === '' ? '' : $path . '/') . $item['name']);
+			}
+			unset($item);
+			return new JSONResponse(['items' => $items, 'restore' => $path === '' ? null : $this->restore->restoreKind($path)]);
 		} catch (\Throwable $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
 	}
 
-	/** Queue a restore of user files; it runs as a background job and shows up in the runs. */
+	/** Queue a restore of user files, deleted files, versions or a Team folder (RestoreService::restoreKind()); it runs as a background job and shows up in the runs. */
 	#[PasswordConfirmationRequired]
 	public function startRestore(int $targetId, string $snapshotId, string $path, string $mode = RestoreService::MODE_NEW_FOLDER): JSONResponse {
 		if (!in_array($mode, [RestoreService::MODE_NEW_FOLDER, RestoreService::MODE_MERGE, RestoreService::MODE_REPLACE], true)
-			|| !\OCA\NgBackup\Repository\Repository::isSafePath($path) || !preg_match('#^data/[^/]+/files(/.*)?$#', $path)) {
+			|| ($kind = $this->restore->restoreKind($path)) === null
+			|| (in_array($kind, ['trash', 'versions'], true) && $mode !== RestoreService::MODE_NEW_FOLDER)) {
 			return new JSONResponse(['error' => 'Invalid path or mode'], Http::STATUS_BAD_REQUEST);
 		}
 		try {

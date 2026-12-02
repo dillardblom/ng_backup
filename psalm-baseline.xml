@@ -463,25 +463,15 @@
     </UnresolvableInclude>
   </file>
   <file src="lib/Service/RestoreService.php">
-    <LessSpecificReturnStatement>
-      <code><![CDATA[array_values($children)]]></code>
-    </LessSpecificReturnStatement>
     <MissingDependency>
       <code><![CDATA[$this->root]]></code>
       <code><![CDATA[private]]></code>
     </MissingDependency>
-    <MoreSpecificReturnType>
-      <code><![CDATA[list<array{name:string, type:string, size:int, mtime:int|null, files:int}>]]></code>
-    </MoreSpecificReturnType>
     <PossiblyFalseArgument>
       <code><![CDATA[$in]]></code>
       <code><![CDATA[$out]]></code>
       <code><![CDATA[$out]]></code>
     </PossiblyFalseArgument>
-    <PossiblyNullArrayOffset>
-      <code><![CDATA[$children]]></code>
-      <code><![CDATA[$children]]></code>
-    </PossiblyNullArrayOffset>
   </file>
   <file src="lib/Service/TargetService.php">
     <UndefinedDocblockClass>
