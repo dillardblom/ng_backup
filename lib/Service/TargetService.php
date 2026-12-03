@@ -578,6 +578,20 @@ final class TargetService {
 		return $this->mapper->update($target);
 	}
 
+	/** Uploads at once for backups, 1 to PackWriter::MAX_UPLOADS (only where the location can, see canUploadAhead()). */
+	public function setUploads(Target $target, int $uploads): Target {
+		if ($uploads < 1 || $uploads > \OCA\NgBackup\Repository\PackWriter::MAX_UPLOADS) {
+			throw new \InvalidArgumentException('Uploads at once: 1 to ' . \OCA\NgBackup\Repository\PackWriter::MAX_UPLOADS);
+		}
+		$target->setUploads($uploads);
+		return $this->mapper->update($target);
+	}
+
+	/** Whether backups to this location can have several uploads at once (S3, for now). */
+	public function canUploadAhead(Target $target): bool {
+		return $target->getBackend() === 'amazons3';
+	}
+
 	public function setAppendOnly(Target $target, bool $appendOnly): Target {
 		$target->setAppendOnly($appendOnly);
 		return $this->mapper->update($target);
@@ -622,6 +636,7 @@ final class TargetService {
 			throw new \RuntimeException('The target now contains a different repository than when it was added');
 		}
 		$repo->setMaxBytes($target->getMaxBytes());
+		$repo->setUploads($target->uploadsAtOnce());
 		return $repo;
 	}
 

@@ -45,6 +45,10 @@ occ backup:target:add local local -a null::null -o datadir=/mnt/backup
   `backup:target:add` refuses SMB when the extension is missing.
 - **NFS:** not a backend of its own. Mount the export on the server and use the `local` backend
   with the mount point as `datadir`.
+- **Uploads at once (S3):** a backup to S3 has 2 uploads in flight by default, which helps over a
+  long line or a slow connection. Set 1 to 4 (each upload holds a pack of 32 MB in memory) in the
+  web interface (**Edit** next to the location) or with `occ backup:target:uploads offsite 4`.
+  Other types of location upload one at a time for now.
 
 Verify the location before relying on it:
 

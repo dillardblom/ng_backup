@@ -62,7 +62,7 @@ final class AdminApiController extends Controller {
 				'repositoryId' => $t->getRepositoryId(), 'createdAt' => $t->getCreatedAt(), 'appendOnly' => (bool)$t->getAppendOnly(),
 				'maxBytes' => $t->getMaxBytes(), 'storedBytes' => $this->alerts->lastStoredBytes($t),
 				'schedule' => (string)$t->getSchedule(), 'scheduleZone' => $this->schedule->zoneOr($t->getScheduleZone()),
-				'hostKeys' => $this->hostKeyCount($t)];
+				'hostKeys' => $this->hostKeyCount($t), 'uploads' => $t->uploadsAtOnce(), 'uploadsAhead' => $this->targets->canUploadAhead($t)];
 		}
 		$shown = $this->runs->findShown($allRuns ? null : time() - \OCA\NgBackup\Command\Status::RECENT_DAYS * 86400);
 		$queued = array_flip(array_map(static fn (Run $r): int => $r->getId(), array_slice($this->backups->runsInTurn(), 1)));
@@ -220,9 +220,12 @@ final class AdminApiController extends Controller {
 	}
 
 	#[PasswordConfirmationRequired]
-	public function addTarget(string $name, string $backend, string $auth, array $options = [], string $path = 'ng_backup', ?float $maxGb = null): JSONResponse {
+	public function addTarget(string $name, string $backend, string $auth, array $options = [], string $path = 'ng_backup', ?float $maxGb = null, ?int $uploads = null): JSONResponse {
 		try {
 			$r = $this->targets->add($name, $backend, $auth, $options, $path);
+			if ($uploads !== null && $uploads !== \OCA\NgBackup\Db\Target::DEFAULT_UPLOADS) {
+				$r['target'] = $this->targets->setUploads($r['target'], $uploads);
+			}
 			if ($maxGb !== null && $maxGb > 0) {
 				$this->targets->setMaxBytes($r['target'], (int)round($maxGb * 1073741824));
 			}
@@ -259,6 +262,17 @@ final class AdminApiController extends Controller {
 	public function setTargetLimit(int $id, ?float $maxGb = null): JSONResponse {
 		$t = $this->targets->setMaxBytes($this->targets->get((string)$id), ($maxGb !== null && $maxGb > 0) ? (int)round($maxGb * 1073741824) : null);
 		return new JSONResponse(['maxBytes' => $t->getMaxBytes()]);
+	}
+
+	/** Uploads at once for backups (PackWriter::setUploads()). */
+	#[PasswordConfirmationRequired]
+	public function setTargetUploads(int $id, int $uploads): JSONResponse {
+		try {
+			$t = $this->targets->setUploads($this->targets->get((string)$id), $uploads);
+		} catch (\InvalidArgumentException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
+		return new JSONResponse(['uploads' => $t->uploadsAtOnce()]);
 	}
 
 	#[PasswordConfirmationRequired]

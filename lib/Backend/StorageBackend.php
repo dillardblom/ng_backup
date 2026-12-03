@@ -14,7 +14,7 @@ use OCP\Files\Storage\IWriteStreamStorage;
  * IBackend on top of a Nextcloud storage object (from files_external or core), below a base
  * directory on that storage.
  */
-final class StorageBackend implements IBackend, IReadsAhead {
+final class StorageBackend implements IBackend, IReadsAhead, IUploadsAhead {
 	/** Object stores write whole objects atomically; other storages get a temp name + rename. */
 	private bool $atomicPut;
 	/** SFTP: read through SftpReadStream, which keeps several requests in flight. */
@@ -57,6 +57,78 @@ final class StorageBackend implements IBackend, IReadsAhead {
 		$this->s3Reads = $storage instanceof \OCA\Files_External\Lib\Storage\AmazonS3;
 		if ($createBase && $this->base !== '') {
 			$this->mkdirs($this->base);
+		}
+	}
+
+	/** @var array<int, array{0: object, 1: mixed, 2: string}> uploads in flight: promise, stream (the SDK may have closed it), path */
+	private array $puts = [];
+	private int $lastPut = 0;
+
+	/** Over S3: several uploads at once through the storage's S3 client (async PutObject). */
+	public function canUploadAhead(): bool {
+		return $this->s3Reads;
+	}
+
+	/**
+	 * The same request as files_external's own upload of a file of this size (S3ObjectTrait::
+	 * writeSingle(): ACL private, storage class, server-side encryption), started without
+	 * waiting for it.
+	 *
+	 * @param resource $stream
+	 * @psalm-suppress UndefinedClass the AWS SDK comes with Nextcloud, not with this app
+	 */
+	public function startPut(string $path, $stream): int {
+		$this->idleCheck();
+		$target = $this->abs($path);
+		try {
+			$s3 = $this->s3Client();
+		} catch (\Throwable $e) {
+			$s3 = null;
+		}
+		if ($s3 === null) {
+			fclose($stream);
+			throw new BackendException('Several uploads at once are not possible on this location');
+		}
+		[$client, $bucket, $sse] = $s3;
+		$this->mkdirs(dirname($target));
+		/** @psalm-suppress UndefinedThisPropertyFetch */
+		$storageClass = (fn (): mixed => property_exists($this, 'storageClass') ? $this->storageClass : null)->call($this->storage);
+		$args = ['Bucket' => $bucket, 'Key' => trim($target, '/'), 'Body' => $stream, 'ACL' => 'private',
+			'ContentType' => 'application/octet-stream'] + $sse;
+		if (is_string($storageClass) && $storageClass !== '') {
+			$args['StorageClass'] = $storageClass;
+		}
+		$size = self::remaining($stream);
+		if ($size !== null) {
+			$args['ContentLength'] = $size;
+		}
+		try {
+			/** @var object $promise */
+			$promise = $client->putObjectAsync($args);
+		} catch (\Throwable $e) {
+			fclose($stream);
+			throw new BackendException('Write failed for ' . $path . ': ' . $e->getMessage(), 0, $e);
+		}
+		$this->puts[++$this->lastPut] = [$promise, $stream, $path];
+		return $this->lastPut;
+	}
+
+	public function waitPut(int $handle): void {
+		if (!isset($this->puts[$handle])) {
+			throw new \LogicException('No upload ' . $handle);
+		}
+		[$promise, $stream, $path] = $this->puts[$handle];
+		unset($this->puts[$handle]);
+		try {
+			/** @psalm-suppress MixedMethodCall a Guzzle promise */
+			$promise->wait();
+		} catch (\Throwable $e) {
+			throw new BackendException('Write failed for ' . $path . ': ' . $e->getMessage(), 0, $e);
+		} finally {
+			if (is_resource($stream)) {
+				fclose($stream);
+			}
+			$this->lastUsed = microtime(true);
 		}
 	}
 

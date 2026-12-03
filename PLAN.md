@@ -579,7 +579,7 @@ in README "Known limitations":
   2. Volledige restore zonder andere schrijvers tijdens de database-restore (punt 13) — klaar 2026-12-01.
   3. Restore in de webinterface: sneller bladeren, rustigere tabel, terugzetten per gebruiker
      repareren (ook verwijderde bestanden en versies), Team-mappen (#32) (punt 11) — klaar 2026-12-02.
-  4. Meerdere uploads tegelijk, met een instelling, standaard 2 (punt 3).
+  4. Meerdere uploads tegelijk, met een instelling, standaard 2 (punt 3) — S3 klaar 2026-12-03, SFTP volgt.
   5. Alleen de database terughalen, CLI-only (punt 10).
   Klaar: host keys in de webinterface duidelijker (punt 14, 2026-12-01).
   **1.3.0**
@@ -647,6 +647,13 @@ in README "Known limitations":
      (icewind/smb), dus winst over een lange lijn vraagt meerdere packs tegelijk.
      **Besluit 2026-11-08: meerdere uploads tegelijk in 1.2.0**, met een instelling (standaard 2)
      zodat de beheerder het afstemt op zijn server en de omvang van zijn backup.
+     **Gebouwd 2026-12-03 voor S3** (besluit 2026-12-02: eerst S3, dan SFTP; SMB in 1.3.0;
+     WebDAV en FTP niet, te weinig gebruikers): async PutObject via de S3-client van
+     files_external, tot N packs onderweg (instelling per locatie, 1–4, standaard 2, kolom
+     `uploads`, `occ backup:target:uploads`). Een pack telt pas als opgeslagen (index geschreven)
+     na zijn upload; elke stap wacht aan het eind op alles. Gemeten (s3mock, nagebootste lijn,
+     176 MiB): 21 s met 1, 15 s met 2, 14 s met 4. Lezen en uploaden overlappen nog niet: de
+     uploads lopen terwijl de backup wacht. Volgende: SFTP.
   4. **Schema per locatie** (besluit 2026-10-19): in de instellingen van een locatie "uit",
      "dagelijks om HH:MM" of "elke N uur (vanaf HH:MM)". Nu is er één `schedule_time` voor alle
      locaties, één keer per dag. Bij de update wordt de huidige tijd het schema van elke

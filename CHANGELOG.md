@@ -22,6 +22,12 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
   three modes (#32). NG Backup writes through the files of a member who can change files in the
   Team folder (the administrator who started the restore, if they are one), so versions and the
   trash work as for user files.
+- Several uploads at once for backups to S3: a full pack's upload starts and the next pack is
+  filled, with up to the set number of uploads in flight, which all move while the backup waits.
+  A setting per location, 1 to 4, default 2 (the location's **Edit** form, or
+  `occ backup:target:uploads`); each upload holds a pack of 32 MB in memory. In a test over a
+  simulated slower line, 176 MiB took 21 s with 1, 15 s with 2 and 14 s with 4 uploads at once.
+  Other types of location upload one at a time for now; SFTP follows.
 
 ### Changed
 - Browsing a restore point in the web interface is fast after the first folder: the folder

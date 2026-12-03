@@ -35,6 +35,7 @@ export default {
 	setHostKeys: (id, fingerprints) => call('put', `/targets/${id}/host-keys`, { fingerprints }),
 	scanHostKeys: (backend, options) => call('post', '/host-keys/scan', { backend, options }),
 	setTargetLimit: (id, maxGb) => call('put', `/targets/${id}/limit`, { maxGb }),
+	setTargetUploads: (id, uploads) => call('put', `/targets/${id}/uploads`, { uploads }),
 	startBackup: (targetId, label) => call('post', '/backups', { targetId, label }),
 	tick: () => call('post', '/tick'),
 	setPauseHeavyJobs: (enabled) => call('put', '/settings/pause-heavy-jobs', { enabled }),

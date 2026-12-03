@@ -9,9 +9,10 @@ namespace OCA\NgBackup\Repository;
 
 use OCA\NgBackup\Backend\IBackend;
 use OCA\NgBackup\Backend\IReadsAhead;
+use OCA\NgBackup\Backend\IUploadsAhead;
 
 /** The location as Repository sees it: closes the PackReader's open stream before every other request. */
-final class PackReaderGuard implements IBackend, IReadsAhead {
+final class PackReaderGuard implements IBackend, IReadsAhead, IUploadsAhead {
 	public function __construct(
 		private IBackend $inner,
 		private PackReader $reader,
@@ -51,6 +52,27 @@ final class PackReaderGuard implements IBackend, IReadsAhead {
 	/** Over connections of the location's own: the open stream may stay open. */
 	public function readAhead(array $ranges, string $spool): ?\Generator {
 		return $this->inner instanceof IReadsAhead ? $this->inner->readAhead($ranges, $spool) : null;
+	}
+
+	public function canUploadAhead(): bool {
+		return $this->inner instanceof IUploadsAhead && $this->inner->canUploadAhead();
+	}
+
+	/** @param resource $stream */
+	public function startPut(string $path, $stream): int {
+		$this->reader->close();
+		if (!$this->inner instanceof IUploadsAhead) {
+			fclose($stream);
+			throw new \LogicException('This location cannot upload ahead');
+		}
+		return $this->inner->startPut($path, $stream);
+	}
+
+	public function waitPut(int $handle): void {
+		if (!$this->inner instanceof IUploadsAhead) {
+			throw new \LogicException('This location cannot upload ahead');
+		}
+		$this->inner->waitPut($handle);
 	}
 
 	public function exists(string $path): bool {

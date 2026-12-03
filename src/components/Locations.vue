@@ -83,6 +83,8 @@
 			<NcTextField v-model="form.path" :label="t('ng_backup', 'Folder on the location for the backups')" />
 			<NcTextField v-model="form.maxGb" type="number" min="0" :label="t('ng_backup', 'Maximum size in GiB')"
 				:helper-text="form.maxGb ? t('ng_backup', 'Backups stop at this size; administrators are warned at 80%.') : t('ng_backup', 'Empty = unlimited: everything stored is billed by your provider, and nothing stops a backup that keeps growing.')" />
+			<NcTextField v-if="backend?.id === 'amazons3'" v-model="form.uploads" type="number" min="1" max="4" :label="t('ng_backup', 'Uploads at once')"
+				:helper-text="t('ng_backup', '1 to 4. More is faster over a long line or a slow connection; each upload holds a pack of 32 MB in memory.')" />
 			<div v-if="newKeys" class="ngb-keys">
 				<template v-if="newKeys.error">
 					<span class="ngb-err">{{ t('ng_backup', 'The server\'s host keys could not be read: {error}', { error: newKeys.error }) }}</span>
@@ -136,7 +138,7 @@ const tests = reactive({})
 const testing = reactive({}) // locations whose test runs now: a test with the host key scan takes 5 s or more
 const keys = reactive({}) // host keys per location, after a test (SFTP)
 const newKeys = ref(null) // host keys of the server of a location being added (SFTP): { server, pin, error }
-const form = reactive({ name: '', path: 'ng_backup', options: {}, maxGb: '' })
+const form = reactive({ name: '', path: 'ng_backup', options: {}, maxGb: '', uploads: '2' })
 
 const matches = (k) => k.server.some((key) => k.pinned.includes(key.fingerprint))
 const unpinned = (k) => k.server.filter((key) => !k.pinned.includes(key.fingerprint))
@@ -201,7 +203,7 @@ async function startAdd() {
 	error.value = ''
 	editing.value = null
 	newKeys.value = null
-	Object.assign(form, { name: '', path: 'ng_backup', options: {}, maxGb: '' })
+	Object.assign(form, { name: '', path: 'ng_backup', options: {}, maxGb: '', uploads: '2' })
 	backend.value = null
 	adding.value = true
 	try {
@@ -221,7 +223,7 @@ async function startEdit(target) {
 		backend.value = backends.value.find((b) => b.id === settings.backend) ?? null
 		auth.value = backend.value?.auth.find((a) => a.id === settings.auth) ?? null
 		Object.assign(form, { name: settings.name, path: settings.path, options: Object.fromEntries(Object.entries(settings.options).map(([k, v]) => [k, v ?? ''])),
-			maxGb: target.maxBytes ? String(+(target.maxBytes / 1073741824).toFixed(2)) : '' })
+			maxGb: target.maxBytes ? String(+(target.maxBytes / 1073741824).toFixed(2)) : '', uploads: String(target.uploads ?? 2) })
 		await nextTick()
 		prefilling = false
 		editing.value = target
@@ -236,6 +238,7 @@ async function save() {
 	busy.value = true
 	error.value = ''
 	const maxGb = form.maxGb === '' ? null : Number(form.maxGb)
+	const uploads = Math.min(4, Math.max(1, Math.round(Number(form.uploads) || 2)))
 	try {
 		await confirmPassword()
 		if (editing.value) {
@@ -249,6 +252,9 @@ async function save() {
 			await api.updateTarget(editing.value.id, { name: form.name, backend: backend.value.id, auth: auth.value.id, options, path: form.path })
 			if (maxGb !== (editing.value.maxBytes ? Number((editing.value.maxBytes / 1073741824).toFixed(2)) : null)) {
 				await api.setTargetLimit(editing.value.id, maxGb)
+			}
+			if (backend.value.id === 'amazons3' && uploads !== editing.value.uploads) {
+				await api.setTargetUploads(editing.value.id, uploads)
 			}
 			delete tests[editing.value.id]
 			delete keys[editing.value.id]
@@ -275,12 +281,12 @@ async function save() {
 			if (newKeys.value?.pin && newKeys.value.server.length) {
 				options.host_key_fingerprints = newKeys.value.server.map((key) => key.fingerprint)
 			}
-			await api.addTarget({ name: form.name, backend: backend.value.id, auth: auth.value.id, options, path: form.path, maxGb })
+			await api.addTarget({ name: form.name, backend: backend.value.id, auth: auth.value.id, options, path: form.path, maxGb, uploads: backend.value.id === 'amazons3' ? uploads : null })
 			newKeys.value = null
 		}
 		adding.value = false
 		editing.value = null
-		Object.assign(form, { name: '', path: 'ng_backup', options: {}, maxGb: '' })
+		Object.assign(form, { name: '', path: 'ng_backup', options: {}, maxGb: '', uploads: '2' })
 		emit('changed')
 	} catch (e) {
 		error.value = e?.message || ''
