@@ -187,8 +187,8 @@ docker run -d --name ngb-frt-restore --network "$NET" $RESTORE_DB \
 for i in $(seq 1 90); do run_on ngb-frt-restore status 2>/dev/null | grep -q "installed: true" && break; sleep 3; done
 # "installed: true" comes while occ maintenance:install is still copying the admin's skeleton files
 # (and writing their rows): wait until the entrypoint has finished and started Apache.
-for i in $(seq 1 90); do docker exec ngb-frt-restore cat /proc/1/cmdline 2>/dev/null | tr '\0' ' ' | grep -q apache2 && break; sleep 2; done
-docker exec ngb-frt-restore cat /proc/1/cmdline | tr '\0' ' ' | grep -q apache2 || fail "the restore instance did not finish its installation"
+for i in $(seq 1 90); do docker exec ngb-frt-restore cat /proc/1/cmdline 2>/dev/null | tr '\0' ' ' | grep -q '^apache2' && break; sleep 2; done
+docker exec ngb-frt-restore cat /proc/1/cmdline | tr '\0' ' ' | grep -q '^apache2' || fail "the restore instance did not finish its installation"
 docker exec ngb-frt-restore chown www-data:www-data /var/www/html/custom_apps
 run_on ngb-frt-restore app:enable ng_backup >/dev/null
 docker cp /tmp/ngb-frt-kit.json ngb-frt-restore:/tmp/kit.json
