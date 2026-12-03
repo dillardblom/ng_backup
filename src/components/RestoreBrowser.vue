@@ -98,9 +98,9 @@ const busy = ref(false)
 const error = ref('')
 const message = ref('')
 const modes = [
-	{ id: 'new-folder', label: t('ng_backup', 'Into a new folder "Restored {date}" (nothing existing is changed)', { date: 'YYYY-MM-DD HH.MM' }) },
-	{ id: 'merge', label: t('ng_backup', 'Into the original place, overwrite (old content kept as a version)') },
-	{ id: 'replace', label: t('ng_backup', 'Into the original place, overwrite and move files that are not in the backup to the trash') },
+	{ id: 'new-folder', label: t('ng_backup', 'New folder: into "Restored {date}" (nothing existing is changed)', { date: 'YYYY-MM-DD HH.MM' }) },
+	{ id: 'merge', label: t('ng_backup', 'Merge: into the original place; files from the backup overwrite the ones there (old content kept as a version), other files stay') },
+	{ id: 'replace', label: t('ng_backup', 'Replace: the original place becomes as in the backup; files that are not in the backup go to the trash') },
 ]
 
 const note = ref('')
