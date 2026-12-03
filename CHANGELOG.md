@@ -27,7 +27,14 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
   A setting per location, 1 to 4, default 2 (the location's **Edit** form, or
   `occ backup:target:uploads`); each upload holds a pack of 32 MB in memory. In a test over a
   simulated slower line, 176 MiB took 21 s with 1, 15 s with 2 and 14 s with 4 uploads at once.
-  Other types of location upload one at a time for now; SFTP follows.
+  Other types of location upload one at a time. Not for SFTP: one connection already sends a
+  pack in many parts at once, and in tests a second one only helped with an upload faster than
+  about 150 Mbit/s to a location far away.
+- `occ backup:restore:db`: only the database of a restore point. Lists its tables; writes tables
+  to CSV files (`--to-directory`) without touching the database; or puts the rows of some tables
+  back on the running installation (`--tables`, and `--where column=value` for only some rows),
+  in one transaction and in maintenance mode, for a repair after a failed update or a mistake in
+  one table. NG Backup's own tables and settings are left alone, and ids never go back.
 
 ### Changed
 - Browsing a restore point in the web interface is fast after the first folder: the folder

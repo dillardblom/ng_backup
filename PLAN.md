@@ -579,8 +579,9 @@ in README "Known limitations":
   2. Volledige restore zonder andere schrijvers tijdens de database-restore (punt 13) — klaar 2026-12-01.
   3. Restore in de webinterface: sneller bladeren, rustigere tabel, terugzetten per gebruiker
      repareren (ook verwijderde bestanden en versies), Team-mappen (#32) (punt 11) — klaar 2026-12-02.
-  4. Meerdere uploads tegelijk, met een instelling, standaard 2 (punt 3) — S3 klaar 2026-12-03, SFTP volgt.
-  5. Alleen de database terughalen, CLI-only (punt 10).
+  4. Meerdere uploads tegelijk, met een instelling, standaard 2 (punt 3) — S3 klaar 2026-12-03; SFTP
+     niet (besluit 2026-12-03, gemeten: geen winst bij een gewone lijn).
+  5. Alleen de database terughalen, CLI-only (punt 10) — gebouwd 2026-12-03.
   Klaar: host keys in de webinterface duidelijker (punt 14, 2026-12-01).
   **1.3.0**
   6. SMB sneller (punt 7; doorgeschoven van 1.2.0, besluit 2026-12-01).
@@ -653,7 +654,13 @@ in README "Known limitations":
      `uploads`, `occ backup:target:uploads`). Een pack telt pas als opgeslagen (index geschreven)
      na zijn upload; elke stap wacht aan het eind op alles. Gemeten (s3mock, nagebootste lijn,
      176 MiB): 21 s met 1, 15 s met 2, 14 s met 4. Lezen en uploaden overlappen nog niet: de
-     uploads lopen terwijl de backup wacht. Volgende: SFTP.
+     uploads lopen terwijl de backup wacht.
+     **SFTP: niet gebouwd** (besluit 2026-12-03). Gemeten met phpseclib uit NC35 naar een lokale
+     OpenSSH-server met nagebootste vertraging, 128 MB: RTT 30 ms 2,3 s met 1 verbinding, 1,7 s met
+     2; RTT 122 ms 6,5 s tegen 4,0 s; maar met een upload van 100 Mbit/s bij RTT 122 ms 13,3 tegen
+     12,8 s. Eén verbinding stuurt een pack al in 1024 delen tegelijk (SFTPWriteStream/put()),
+     dus pas boven ~150 Mbit/s upload naar een verre locatie is er winst; op een Storage Box
+     kunnen parallelle schrijvers de schijven laten zoeken, zoals bij lezen.
   4. **Schema per locatie** (besluit 2026-10-19): in de instellingen van een locatie "uit",
      "dagelijks om HH:MM" of "elke N uur (vanaf HH:MM)". Nu is er één `schedule_time` voor alle
      locaties, één keer per dag. Bij de update wordt de huidige tijd het schema van elke
@@ -689,6 +696,14 @@ in README "Known limitations":
      onderhoudsmodus, met dezelfde controles als `restore:full` (schema, eigen ngb-rijen blijven).
      Eventueel `--where` voor alleen sommige rijen (zoals `configkey = 'enabled'`). Geen web-UI:
      daar kan een beheerder weinig mee.
+     **Gebouwd 2026-12-03:** `occ backup:restore:db <locatie> <snapshot>` toont de tabellen;
+     `-t/--tables` (met of zonder prefix), `-w/--where kolom=waarde` (herhaalbaar, alles moet
+     kloppen), `-d/--to-directory` (CSV per tabel, NULL leeg, binair base64). Terugzetten: één
+     transactie, onderhoudsmodus, wachten op andere sessies (zoals restore:full), vragen of
+     `--force`. Tabel moet hier bestaan en de kolommen van de backup hebben; geen gelijke
+     hoofdversie vereist (zodat een restorepunt van vóór een mislukte update bruikbaar is).
+     Eigen `ngb_`-tabellen geweigerd, eigen rijen in appconfig blijven, tellers (PostgreSQL) gaan
+     nooit terug.
   11. **Restore in de webinterface** (besluit 2026-11-25), voor 1.2.0:
      a. Caching, zodat bladeren door een restorepunt sneller gaat.
      b. Een tabel zonder lijnen voor een rustiger weergave.

@@ -51,6 +51,8 @@ occ groupfolders:group "$GF" ngbteam write share delete >/dev/null || fail "Team
 dav PUT "Team NGB/plan.txt" "team one" >/dev/null || fail "upload into the Team folder"
 dav PUT "Team NGB/team-gone.txt" "team gone" >/dev/null || fail "upload into the Team folder"
 SUM_BEFORE=$($X sh -c "cd $DATA/$U/files && find . -type f -print0 | sort -z | xargs -0 md5sum")
+# App settings to put back with backup:restore:db
+occ config:app:set ngbtest flag --value=before >/dev/null && occ config:app:set ngbtest other --value=kept >/dev/null || fail "app settings"
 
 occ backup:run ci -l first >/dev/null || fail "first backup"
 SECOND=$(occ backup:run ci -l second)
@@ -129,6 +131,24 @@ $X sh -c "ls -A /tmp/ngb-rt-dir | grep -q ngb-restore-spool" && fail "the read-a
 $X sh -c "test -d /tmp/ngb-rt-dir/data/$U/files/Docs/Empty/Nested" || fail "the empty folder is not in the directory"
 $X sh -c "rm -rf /tmp/ngb-rt-dir"
 ok "restore of all the user's files to a directory: identical, no spool left"
+# Only the database: list, to files, and rows of one table back on the running installation
+occ config:app:set ngbtest flag --value=after >/dev/null; occ config:app:set ngbtest other --value=changed >/dev/null; occ config:app:set ngbtest new --value=since >/dev/null
+occ backup:restore:db ci "$SNAP" | grep -E "^oc_appconfig +[0-9]+ rows" >/dev/null || fail "backup:restore:db does not list the tables"
+occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest -d /tmp/ngb-rt-db >/dev/null || fail "backup:restore:db to a directory"
+$X sh -c "head -1 /tmp/ngb-rt-db/oc_appconfig.csv | grep -q '^appid,configkey,configvalue' && grep -q '^ngbtest,flag,before,' /tmp/ngb-rt-db/oc_appconfig.csv && [ \$(wc -l < /tmp/ngb-rt-db/oc_appconfig.csv) -eq 3 ]" || fail "the CSV file of oc_appconfig is not as expected"
+$X sh -c "rm -rf /tmp/ngb-rt-db"
+[ "$(occ config:app:get ngbtest flag)" = after ] || fail "writing to a directory changed the database"
+occ backup:restore:db ci "$SNAP" -t oc_ngb_targets --force >/dev/null 2>&1 && fail "NG Backup's own table was restored"
+occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest -w configkey=flag >/dev/null 2>&1 && fail "restored without --force in a script"
+occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest -w configkey=flag --force | grep "1 rows removed, 1 rows from the backup" >/dev/null || fail "backup:restore:db of one row"
+[ "$(occ config:app:get ngbtest flag)/$(occ config:app:get ngbtest other)/$(occ config:app:get ngbtest new)" = before/changed/since ] || fail "the one row was not put back, or other rows changed"
+occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest --force >/dev/null || fail "backup:restore:db of an app's settings"
+[ "$(occ config:app:get ngbtest other)" = kept ] || fail "the app's settings were not put back"
+occ config:app:get ngbtest new >/dev/null 2>&1 && fail "a setting added after the backup is still there"
+occ backup:restore:db ci "$SNAP" -t appconfig --force >/dev/null || fail "backup:restore:db of a whole table"
+occ backup:list ci | grep " second " >/dev/null || fail "NG Backup's own settings did not survive restoring oc_appconfig"
+occ status --output=json | grep '"maintenance":false' >/dev/null || fail "maintenance mode is still on after backup:restore:db"
+ok "only the database: tables listed, one table to CSV, one row, one app and a whole table put back; own settings kept"
 # not grep -q: it stops reading at the first match, and occ, still writing, then fails (pipefail)
 occ backup:status | grep "started (" >/dev/null || fail "backup:status does not name the time zone"
 ok "backup:status names the time zone of its times"

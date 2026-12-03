@@ -188,6 +188,8 @@ server's host keys.
 - **Whole server** (disaster recovery onto a fresh installation): `occ backup:restore:full`, see
   [docs/DISASTER-RECOVERY.md](docs/DISASTER-RECOVERY.md). It runs in maintenance mode, so that
   nobody and no background job writes into the instance while it is being replaced.
+- **Only the database**, or some rows of some tables (for example after an update that failed):
+  `occ backup:restore:db`, to CSV files or back into the running instance. See the how-to.
 - **One user** (account, settings, files, calendars, contacts via user_migration): `occ backup:user:backup` and
   `occ backup:user:restore`, replacing the account or restoring it as `<uid>-bak`. See the how-to.
 
@@ -393,5 +395,6 @@ On the backlog; know them before you rely on NG Backup:
 | `backup:pause-jobs` | whether heavy background jobs of other apps pause during a backup |
 | `backup:verify` | checksum audit of a restore point (`--deep` downloads and decrypts everything) |
 | `backup:restore:full` | whole-server restore onto a fresh installation (after `backup:key:import`) |
+| `backup:restore:db` | only the database: list its tables, write them to CSV, or put rows of some tables back |
 | `backup:key:import` | import a recovery kit on a fresh installation |
 | `backup:user:backup`, `backup:user:list`, `backup:user:restore` | one user via user_migration (asks before installing it); list the exports |

@@ -157,10 +157,14 @@
     <PossiblyFalseArgument>
       <code><![CDATA[$value]]></code>
     </PossiblyFalseArgument>
-    <PossiblyNullArgument>
-      <code><![CDATA[$columns]]></code>
-    </PossiblyNullArgument>
     <UndefinedClass>
+      <code><![CDATA[$this->db]]></code>
+      <code><![CDATA[$this->db]]></code>
+      <code><![CDATA[$this->db]]></code>
+      <code><![CDATA[$this->db]]></code>
+      <code><![CDATA[$this->db]]></code>
+      <code><![CDATA[$this->db]]></code>
+      <code><![CDATA[$this->db]]></code>
       <code><![CDATA[$this->db]]></code>
       <code><![CDATA[$this->db]]></code>
       <code><![CDATA[$this->db]]></code>
@@ -455,6 +459,12 @@
     <MoreSpecificReturnType>
       <code><![CDATA[array{kept: array<string, list<string>>, forgotten: list<string>, purged: list<string>, prune: array}]]></code>
     </MoreSpecificReturnType>
+  </file>
+  <file src="lib/Service/RestoreDbService.php">
+    <UndefinedInterfaceMethod>
+      <code><![CDATA[getInner]]></code>
+      <code><![CDATA[getInner]]></code>
+    </UndefinedInterfaceMethod>
   </file>
   <file src="lib/Service/RestoreFullService.php">
     <EmptyArrayAccess>

@@ -48,7 +48,7 @@ occ backup:target:add local local -a null::null -o datadir=/mnt/backup
 - **Uploads at once (S3):** a backup to S3 has 2 uploads in flight by default, which helps over a
   long line or a slow connection. Set 1 to 4 (each upload holds a pack of 32 MB in memory) in the
   web interface (**Edit** next to the location) or with `occ backup:target:uploads offsite 4`.
-  Other types of location upload one at a time for now.
+  Other types of location upload one at a time.
 
 Verify the location before relying on it:
 
@@ -124,7 +124,28 @@ occ backup:restore offsite <snapshot> config --to-directory=/var/tmp/restore-con
   member who can change files in it, so versions and the trash work as for user files.
 - `--to-directory`: writes raw files to a local directory (for example `config/`).
 
-## 6. Back up and restore one user
+## 6. Only the database
+
+For a repair without a full restore, for example after an update that failed halfway, or a
+mistake in one table. Look first, then put back only what is needed:
+
+```
+occ backup:restore:db offsite <snapshot>                                        # the tables
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled -d /var/tmp/apps
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled      # put these rows back
+```
+
+- `-d`/`--to-directory`: one CSV file per table, with a header line; the database is not changed.
+  Without `--tables`, all tables.
+- Without `-d`, the rows of the tables in `-t`/`--tables` that match `-w`/`--where` (column=value,
+  more than once: all must match) are replaced by those of the backup. Without `--where`, each
+  table becomes as in the backup. One transaction: if anything fails, nothing changes.
+- Nextcloud is in maintenance mode meanwhile, and the restore first waits until other sessions on
+  the database are done, as `backup:restore:full` does. It asks first; in scripts, add `--force`.
+- NG Backup's own tables and app settings are never restored. A backup of an older Nextcloud
+  version works, as long as this installation has the columns of the backup's tables.
+
+## 7. Back up and restore one user
 
 Needs the `user_migration` app. NG Backup asks before installing it:
 
@@ -156,7 +177,7 @@ occ backup:user:restore offsite users/<uid>/<exportId> --mode=as-backup
   NG Backup reuses `user_migration`'s importer, so this list is not extended.
 - Keep the last few exports per user: `occ backup:retention --user-last=3`.
 
-## 7. Disaster recovery: restore the whole server
+## 8. Disaster recovery: restore the whole server
 
 Server lost? Follow the step-by-step [DISASTER-RECOVERY.md](DISASTER-RECOVERY.md).
 
@@ -185,7 +206,7 @@ Stuck? [Ensembia](https://www.ensembia.com), the developer of NG Backup, offers 
 restoring a backup after a crash. You keep your passphrase to yourself: it is never needed by
 anyone helping you.
 
-## 8. Retention
+## 9. Retention
 
 ```
 occ backup:retention --last=3 --daily=7 --weekly=4 --monthly=12
@@ -204,7 +225,7 @@ Snapshots are kept according to the policy, and their data is deleted only after
 (set with `backup:key:init --delete-delay-days`). `occ backup:prune offsite --dry-run` shows what would be
 removed without changing anything.
 
-## 9. Checklist before you rely on it
+## 10. Checklist before you rely on it
 
 - [ ] Key created, passphrase stored off-server, recovery kit stored off-server
 - [ ] Location added; `backup:status` shows it reachable

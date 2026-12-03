@@ -1,0 +1,225 @@
+<?php
+
+declare(strict_types=1);
+
+// SPDX-FileCopyrightText: 2026 Dillard Blom
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+namespace OCA\NgBackup\Service;
+
+use OCA\NgBackup\AppInfo\Application;
+use OCA\NgBackup\Db\DbDumper;
+use OCA\NgBackup\Db\Target;
+use OCA\NgBackup\Repository\Repository;
+use OCP\IConfig;
+use OCP\IDBConnection;
+use OCP\Lock\LockedException;
+
+/**
+ * Only the database of a restore point, or a part of it (occ backup:restore:db): list its
+ * tables, write tables to files to read, or put rows of some tables back on this running
+ * installation. For a repair after a failed update or a mistake in one table, without a full
+ * restore. See PLAN.md 1.2.0 item 10.
+ */
+final class RestoreDbService {
+	public function __construct(
+		private TargetService $targets,
+		private RestoreFullService $restoreFull,
+		private LeaseService $leases,
+		private IConfig $config,
+		private IDBConnection $db,
+	) {
+	}
+
+	/** @return array<string, int> the tables in the restore point's database dump, with their number of rows */
+	public function tables(Target $target, string $snapshotId): array {
+		$tables = [];
+		foreach ($this->manifest($this->targets->repository($target), $snapshotId)['tables'] as $name => $info) {
+			$tables[$name] = $info['rows'] ?? 0;
+		}
+		ksort($tables);
+		return $tables;
+	}
+
+	/**
+	 * Write tables of the dump to $dir, one CSV file per table (<table>.csv, a header line with
+	 * the column names). NULL is an empty field, binary columns are base64. Nothing in the
+	 * database changes.
+	 *
+	 * @param list<string> $names tables, with or without the table prefix; empty: all
+	 * @param array<string, string> $where column => value
+	 * @return array<string, int> rows written per table
+	 */
+	public function export(Target $target, string $snapshotId, array $names, array $where, string $dir): array {
+		$repo = $this->targets->repository($target);
+		$manifest = $this->manifest($repo, $snapshotId);
+		$tables = $names === [] ? $manifest['tables'] : $this->pick($manifest, $names);
+		$this->checkWhere($repo, $tables, $where);
+		if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+			throw new \RuntimeException('Cannot create ' . $dir);
+		}
+		foreach (array_keys($tables) as $table) {
+			if (file_exists($dir . '/' . $table . '.csv')) {
+				throw new \RuntimeException("$dir/$table.csv already exists: choose an empty directory");
+			}
+		}
+		$written = [];
+		foreach ($tables as $table => $info) {
+			$path = $dir . '/' . $table . '.csv';
+			$fh = fopen($path, 'xb');
+			if ($fh === false) {
+				throw new \RuntimeException('Cannot write ' . $path);
+			}
+			try {
+				$n = 0;
+				$header = false;
+				foreach (DbDumper::rows($repo, $info) as [$columns, $binary, $row]) {
+					if (!$header) {
+						fputcsv($fh, $columns, ',', '"', '');
+						$header = true;
+					}
+					if (!DbDumper::matches($columns, $row, $where)) {
+						continue;
+					}
+					$out = [];
+					foreach ($columns as $i => $col) {
+						$value = $row[$i];
+						$out[] = $value === null ? '' : (isset($binary[$col]) ? base64_encode((string)$value) : (string)$value);
+					}
+					if (fputcsv($fh, $out, ',', '"', '') === false) {
+						throw new \RuntimeException('Cannot write ' . $path);
+					}
+					$n++;
+				}
+				if (!$header) {
+					fputcsv($fh, DbDumper::columns($repo, $info), ',', '"', '');
+				}
+				$written[$table] = $n;
+			} finally {
+				fclose($fh);
+			}
+		}
+		return $written;
+	}
+
+	/**
+	 * Put the rows of some tables back on this installation, in one transaction (see
+	 * DbDumper::restoreRows()). Nextcloud is in maintenance mode meanwhile, and the restore waits
+	 * until no other session is busy on the database, as a full restore does. When anything
+	 * fails, nothing has changed and maintenance mode is off again (unless it was on before).
+	 *
+	 * @param list<string> $names tables, with or without the table prefix
+	 * @param array<string, string> $where column => value
+	 * @return array<string, array{deleted: int, inserted: int}>
+	 */
+	public function restore(Target $target, string $snapshotId, array $names, array $where, ?\Closure $notice = null): array {
+		if ($names === []) {
+			throw new \InvalidArgumentException('Name the tables to restore (--tables). To restore the whole database, use occ backup:restore:full on a fresh installation.');
+		}
+		$prefix = $this->prefix();
+		$repo = $this->targets->repository($target);
+		$manifest = $this->manifest($repo, $snapshotId);
+		$tables = $this->pick($manifest, $names);
+		$dumper = new DbDumper($this->db->getInner(), $prefix);
+		$existing = array_flip($this->db->getInner()->createSchemaManager()->listTableNames());
+		$problems = [];
+		foreach (array_keys($tables) as $table) {
+			if (str_starts_with($table, $prefix . 'ngb_')) {
+				$problems[] = "$table: NG Backup's own tables are not restored (they describe the backups this restore reads)";
+			} elseif (!isset($existing[$table])) {
+				$problems[] = "$table: does not exist here (an app that is not installed?)";
+			} else {
+				$extra = array_diff(DbDumper::columns($repo, $tables[$table]), $dumper->liveColumns($table));
+				if ($extra !== []) {
+					$problems[] = "$table: columns in the backup that this installation does not have: " . implode(', ', $extra);
+				}
+			}
+		}
+		if ($problems !== []) {
+			throw new \RuntimeException("Nothing was changed:\n  " . implode("\n  ", $problems));
+		}
+		$this->checkWhere($repo, $tables, $where);
+		$keep = [$prefix . 'appconfig' => ['appid', Application::APP_ID]];
+
+		try {
+			return $this->leases->with(PruneService::lockKey($target), LeaseService::SHARED, 7200, function (callable $refresh) use ($dumper, $repo, $tables, $where, $keep, $notice): array {
+				$beat = LeaseService::throttled($refresh);
+				$wasInMaintenance = $this->config->getSystemValueBool('maintenance', false);
+				$this->config->setSystemValue('maintenance', true);
+				try {
+					$this->restoreFull->waitForOtherSessions($beat, $notice);
+					return $dumper->restoreRows($repo, $tables, $where, $keep, $beat);
+				} finally {
+					// one transaction: after an error nothing changed, so the instance can open again
+					if (!$wasInMaintenance) {
+						$this->config->setSystemValue('maintenance', false);
+					}
+				}
+			});
+		} catch (LockedException) {
+			throw new \RuntimeException('A cleanup of ' . $target->getName() . ' is in progress; try again later');
+		}
+	}
+
+	/** @return array{tables: array<string, array{blobs: list<string>, rows?: int, ...}>, ...} */
+	private function manifest(Repository $repo, string $snapshotId): array {
+		$meta = $repo->snapshotMeta($snapshotId);
+		if (!isset($meta['db'])) {
+			throw new \RuntimeException('This restore point has no database');
+		}
+		/** @var array{tables: array<string, array{blobs: list<string>, rows?: int}>} */
+		return json_decode($repo->getObject((string)$meta['db']), true, 512, JSON_THROW_ON_ERROR);
+	}
+
+	private function prefix(): string {
+		return $this->config->getSystemValueString('dbtableprefix', 'oc_');
+	}
+
+	/**
+	 * The named tables of the dump; a name may leave out the table prefix of the server the
+	 * backup was made on.
+	 *
+	 * @param list<string> $names
+	 * @return array<string, array{blobs: list<string>, ...}>
+	 */
+	private function pick(array $manifest, array $names): array {
+		$source = DbDumper::dumpPrefix($manifest) ?? $this->prefix();
+		$picked = [];
+		$unknown = [];
+		foreach ($names as $name) {
+			$name = trim($name);
+			if ($name === '') {
+				continue;
+			}
+			$table = isset($manifest['tables'][$name]) ? $name : $source . $name;
+			if (!isset($manifest['tables'][$table])) {
+				$unknown[] = $name;
+				continue;
+			}
+			$picked[$table] = $manifest['tables'][$table];
+		}
+		if ($unknown !== []) {
+			throw new \RuntimeException('Not in this restore point: ' . implode(', ', $unknown) . ' (occ backup:restore:db <location> <snapshot> lists its tables)');
+		}
+		if ($picked === []) {
+			throw new \InvalidArgumentException('No tables named');
+		}
+		return $picked;
+	}
+
+	/**
+	 * @param array<string, array{blobs: list<string>, ...}> $tables
+	 * @param array<string, string> $where
+	 */
+	private function checkWhere(Repository $repo, array $tables, array $where): void {
+		if ($where === []) {
+			return;
+		}
+		foreach ($tables as $table => $info) {
+			$missing = array_diff(array_keys($where), DbDumper::columns($repo, $info));
+			if ($missing !== []) {
+				throw new \RuntimeException("$table has no column " . implode(', ', $missing) . ' (--where)');
+			}
+		}
+	}
+}
