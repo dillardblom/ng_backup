@@ -588,6 +588,8 @@ in README "Known limitations":
   7. Support-knop in de app (punt 12).
   8. Volledige restore op de draaiende installatie, in een eigen restore-modus (zie onder "Doorgeschoven
      naar v1.3.0").
+  8a. Prullenbak en versies van een Team-map zelf terugzetten (`__groupfolders/<id>/trash|versions`,
+     vervolg op punt 11d; besluit 2026-12-04: naar 1.3.0).
   **Later (uit te werken, geen versie)**
   9. **Zelfbediening voor gebruikers** (eigen bestanden terugzetten vanuit de Files-app). Eisen (besluit
      2026-12-01): een instelling op de beheerpagina, standaard **uit**; een gebruiker kan alleen
@@ -714,7 +716,8 @@ in README "Known limitations":
      gebruiker naar een nieuwe map "Restored <datum> (deleted files|versions)", tijd in de naam;
      (d) Team-mappen in alle drie de standen, geschreven via een lid met schrijfrecht (besluit
      2026-12-02: alleen beheerders, leden komen mee met de zelfbediening). Nog niet: prullenbak en
-     versies van een Team-map zelf (`__groupfolders/<id>/trash|versions`).
+     versies van een Team-map zelf (`__groupfolders/<id>/trash|versions`), naar 1.3.0 (besluit
+     2026-12-04).
   12. **Support-knop in de app** (besluit 2026-11-25), voor **1.3.0**: een knop op de pagina in
      Nextcloud met uitleg dat de code open source en vrij te gebruiken blijft, dat support optioneel
      is en te koop via Nextcloud (enterprise support) of rechtstreeks bij Ensembia, en een link naar

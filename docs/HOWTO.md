@@ -126,24 +126,143 @@ occ backup:restore offsite <snapshot> config --to-directory=/var/tmp/restore-con
 
 ## 6. Only the database
 
-For a repair without a full restore, for example after an update that failed halfway, or a
-mistake in one table. Look first, then put back only what is needed:
+`occ backup:restore:db` takes rows from the database in a restore point and either writes them to
+files for you to read, or puts them back into the running Nextcloud. Use it for a repair where a
+full restore would undo far too much:
+
+- an update that failed halfway and switched apps off, so you no longer know which ones were on;
+- the settings of one app, or of one user, that were changed or lost by mistake;
+- looking up how something was at an earlier moment (an old setting, an old share), without
+  changing anything.
+
+Not for: files (section 5), a whole user (section 7), or a server that is lost (section 8).
+
+### How it works
+
+- **Look** (`-d`/`--to-directory`): the chosen rows go to CSV files, one per table. The database
+  is not touched. Always safe.
+- **Put back** (without `-d`): the rows in this Nextcloud that match your selection are deleted,
+  and the rows of the backup that match it are inserted. Rows outside your selection stay exactly
+  as they are. A matching row that was added after the backup is removed; a matching row that was
+  deleted after the backup comes back.
+- You select with `-t`/`--tables` (one or more tables, with or without the prefix: `appconfig` or
+  `oc_appconfig`) and `-w`/`--where column=value`. `--where` given more than once: all must match.
+  Without `--where`, the whole table becomes as in the backup.
+- `--where` compares exactly, as text: no wildcards, no "or", and it never matches an empty
+  (NULL) value. For two apps, run the command twice.
+- Everything happens in one transaction: if anything goes wrong, nothing has changed.
+- Nextcloud is in maintenance mode while the rows are put back (usually a few seconds). The command
+  first waits until other work on the database has finished, up to 2 minutes; if something is
+  still busy then, it stops without changing anything. Run it again a little later.
+- NG Backup's own tables and settings are never put back: they describe the backups this restore
+  reads. Ids (counters) never go back, so nothing new gets an id that is already in use.
+- A restore point made with an older Nextcloud version works, as long as this installation has
+  the columns of the backup's tables. That is what makes it useful right after a failed update.
+
+### Step by step
+
+**1. Make a backup of how things are now.** This is your way back if the result is not what you
+wanted: the same command can put the rows back from that backup.
 
 ```
-occ backup:restore:db offsite <snapshot>                                        # the tables
-occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled -d /var/tmp/apps
-occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled      # put these rows back
+occ backup:run offsite -l before-db-repair
 ```
 
-- `-d`/`--to-directory`: one CSV file per table, with a header line; the database is not changed.
-  Without `--tables`, all tables.
-- Without `-d`, the rows of the tables in `-t`/`--tables` that match `-w`/`--where` (column=value,
-  more than once: all must match) are replaced by those of the backup. Without `--where`, each
-  table becomes as in the backup. One transaction: if anything fails, nothing changes.
-- Nextcloud is in maintenance mode meanwhile, and the restore first waits until other sessions on
-  the database are done, as `backup:restore:full` does. It asks first; in scripts, add `--force`.
-- NG Backup's own tables and app settings are never restored. A backup of an older Nextcloud
-  version works, as long as this installation has the columns of the backup's tables.
+**2. Choose the restore point** from before the problem (the date and time are in the list):
+
+```
+occ backup:list offsite
+```
+
+**3. Find the table.** Without options the command lists the tables in the restore point, with
+their number of rows:
+
+```
+occ backup:restore:db offsite <snapshot>
+```
+
+**4. Look before you change anything.** Write exactly the selection you want to put back to a
+file and read it. Choose a new or empty directory; the command never overwrites a file.
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled -d /var/tmp/ngb-db
+less /var/tmp/ngb-db/oc_appconfig.csv
+```
+
+The first line has the column names. An empty field is NULL; binary columns are in base64. The
+files open in a spreadsheet too. Check that the rows are the ones you expect, and that there are
+not more of them than you meant.
+
+**5. Put back that same selection.** Use the same `-t` and `-w` as in step 4, without `-d`. The
+command shows what it is about to replace and asks for confirmation:
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled
+```
+
+It reports per table how many rows it removed and how many it put back from the backup.
+
+**6. Check the result** in Nextcloud (for the example: `occ app:list`). If the web interface
+still shows the old state, restart the web server or PHP-FPM, which clears memory caches.
+Then remove the CSV files from step 4; they can contain personal data.
+
+Not what you wanted? Put the rows back from the backup of step 1, with the same `-t` and `-w`.
+
+### Examples
+
+Which apps were enabled before a failed update, and switch them back on:
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled -d /var/tmp/ngb-apps
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled
+```
+
+The settings of one app (the app id is in `occ app:list`):
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w appid=richdocuments -d /var/tmp/ngb-office
+occ backup:restore:db offsite <snapshot> -t appconfig -w appid=richdocuments
+```
+
+One setting of one app:
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w appid=core -w configkey=backgroundjobs_mode
+```
+
+The personal settings of one user:
+
+```
+occ backup:restore:db offsite <snapshot> -t preferences -w userid=alice
+```
+
+Only look, nothing changes: which shares a user had.
+
+```
+occ backup:restore:db offsite <snapshot> -t share -w uid_owner=alice -d /var/tmp/ngb-shares
+```
+
+In a script, add `--force`: without it, the command refuses to change anything when it cannot
+ask.
+
+### Be careful with
+
+- **Settings tables** (`appconfig`, `preferences`) are the safe ones: their rows stand on their
+  own.
+- **Most other tables refer to each other and to the files on disk.** `filecache`, `storages`
+  and `mounts` describe the files in the data directory; shares, activities, comments, tags and
+  versions point at file ids; calendars and contacts have their objects in other tables. Putting
+  one of those back on its own can leave Nextcloud with rows that point at nothing, or files it
+  no longer knows. For those, look with `-d` and fix by hand. If much is wrong, a full restore
+  of a copy on a test server (section 8) is the safer way.
+- **Never put back `users` or `accounts` on their own:** for one user, use section 7.
+- **A whole table without `--where`** also removes every row added since the backup. Narrow it
+  down whenever you can.
+- **"Nothing was changed"** after an error about a duplicate key: a row in the backup has the same
+  id as a row that was added since. Narrow `--where` so that row is not in the selection, or
+  fix it by hand from the CSV file.
+- A table that does not exist here (an app that is not installed) is not put back: install the app
+  first.
 
 ## 7. Back up and restore one user
 

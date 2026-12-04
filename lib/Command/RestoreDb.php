@@ -50,6 +50,9 @@ on the database is busy. NG Backup's own tables and app settings are never resto
 backup may come from an older Nextcloud version, as long as this installation has the columns
 of the backup's tables. Counters (ids) never go back.
 
+Read docs/HOWTO.md, section "Only the database", before you put rows back: first make a backup
+of how things are now, and look with --to-directory before you change anything.
+
 Examples:
   occ backup:restore:db offsite 537bf7e9c1a4
   occ backup:restore:db offsite 537bf7e9c1a4 -t appconfig -w configkey=enabled -d /var/tmp/apps
