@@ -50,6 +50,7 @@ class RestoreKindTest extends TestCase {
 		$this->assertSame("report (deleted $d).odt", RestoreService::deletedName("report.odt.d$t"));
 		$this->assertSame("Folder (deleted $d)/sub/a.txt", RestoreService::deletedName("Folder.d$t/sub/a.txt"));
 		$this->assertSame("v1.2 (deleted $d)/a.txt", RestoreService::deletedName("v1.2.d$t/a.txt"));
+		$this->assertSame("v1.2 (deleted $d)", RestoreService::deletedName("v1.2.d$t", true), 'an empty folder');
 		$this->assertSame("noext (deleted $d)", RestoreService::deletedName("noext.d$t"));
 		$this->assertSame("Docs/report (version $d).odt", RestoreService::versionName("Docs/report.odt.v$t"));
 		$this->assertSame('Docs/plain.txt', RestoreService::versionName('Docs/plain.txt'));

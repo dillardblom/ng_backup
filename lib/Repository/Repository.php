@@ -733,6 +733,14 @@ final class Repository {
 	}
 
 	/**
+	 * After an error elsewhere, before this repository is dropped: wait for the uploads in flight
+	 * and index those that made it. A pack without an index is never cleaned up. Never throws.
+	 */
+	public function settlePacks(): void {
+		$this->runPacks?->drain();
+	}
+
+	/**
 	 * Read a blob stream back as lines (lines may span blob boundaries).
 	 *
 	 * @param list<string> $blobIds

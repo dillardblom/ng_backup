@@ -169,6 +169,35 @@ class BrowseCacheTest extends TestCase {
 		$this->assertSame($expected, $names);
 	}
 
+	/** Readable, but cut off: a folder that is not found may be in the missing part. */
+	public function testCutOffListingIsBuiltAgain(): void {
+		$cache = $this->cache();
+		$cache->children($this->target(1), 'snap', 'data', $this->entries(), self::emptyDirs());
+		$name = sha1('1/snap') . '.gz';
+		$lines = explode("\n", (string)gzdecode($this->files[$name][0]));
+		$this->files[$name][0] = (string)gzencode(implode("\n", array_slice($lines, 0, 2)) . "\n");
+		$this->assertCount(3, $cache->children($this->target(1), 'snap', 'data/alice/files', $this->entries(), self::emptyDirs()));
+		$this->assertSame(2, $this->reads);
+	}
+
+	/** Hardly any files, very many empty folders: the memory limit holds for those too. */
+	public function testManyEmptyFoldersStayWithinTheMemoryLimit(): void {
+		$cache = $this->cache();
+		$empty = static function (): iterable {
+			for ($i = 0; $i < 200000; $i++) {
+				yield ['data/alice/files/g' . ($i % 50) . "/d$i", 5];
+			}
+		};
+		$old = ini_set('memory_limit', (string)(memory_get_usage() + (40 << 20)));
+		try {
+			// alice's own file tree is there already; Docs and a.txt come from entries()
+			$this->assertCount(52, $cache->children($this->target(1), 'dirs', 'data/alice/files', $this->entries(), $empty));
+		} finally {
+			ini_set('memory_limit', (string)$old);
+		}
+		$this->assertArrayHasKey(sha1('1/dirs') . '.gz.big', $this->files);
+	}
+
 	/** No app data (no room, no access): browsing works without the cache. */
 	public function testWithoutAppDataListsWithoutTheCache(): void {
 		$appData = $this->createMock(IAppData::class);

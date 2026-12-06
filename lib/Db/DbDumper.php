@@ -314,12 +314,16 @@ final class DbDumper {
 			foreach ($tables as $table => $info) {
 				$deleted = $where === []
 					? $this->deleteAllBut($table, $keep[$table] ?? null)
-					: $this->deleteMatching($table, $where, $keep[$table] ?? null);
+					: $this->deleteMatching($table, $where, $keep[$table] ?? null, $heartbeat);
 				$inserted = 0;
+				$read = 0;
 				$batch = [];
 				$columns = [];
 				$binary = [];
 				foreach (self::rows($repo, $info) as [$columns, $binary, $row]) {
+					if (++$read % 1000 === 0 && $heartbeat !== null) {
+						$heartbeat(); // also while no row matches
+					}
 					if (!self::matches($columns, $row, $where, $keep[$table] ?? null)) {
 						continue;
 					}
@@ -327,9 +331,6 @@ final class DbDumper {
 					if (count($batch) >= self::INSERT_ROWS) {
 						$inserted += $this->insertBatch($table, $columns, $batch, $binary);
 						$batch = [];
-						if ($heartbeat !== null) {
-							$heartbeat();
-						}
 					}
 				}
 				if ($batch !== []) {
@@ -362,12 +363,13 @@ final class DbDumper {
 	/**
 	 * Delete the rows that match $where exactly, by the same rule as matches() (the rows put back
 	 * after it). SQL's = is looser on MySQL (case, trailing spaces, accents) and SQLite (01 = 1),
-	 * so the rows it finds are checked here once more, and deleted by their primary key.
+	 * so the rows it finds are checked here once more, and deleted by their primary key. Read in
+	 * batches in primary-key order: a selection can be millions of rows.
 	 *
 	 * @param array<string, string> $where
 	 * @param array{0: string, 1: string}|null $keep
 	 */
-	private function deleteMatching(string $table, array $where, ?array $keep): int {
+	private function deleteMatching(string $table, array $where, ?array $keep, ?callable $heartbeat = null): int {
 		$q = fn (string $i): string => $this->db->quoteIdentifier($i);
 		$pk = $this->db->createSchemaManager()->introspectTable($table)->getPrimaryKey()?->getColumns() ?? [];
 		if ($pk === []) {
@@ -380,18 +382,27 @@ final class DbDumper {
 			$conditions[] = $q($col) . ' = ?';
 			$params[] = $value;
 		}
-		$rows = $this->db->fetchAllNumeric('SELECT ' . implode(', ', array_map($q, $columns)) . ' FROM ' . $q($table)
-			. ' WHERE ' . implode(' AND ', $conditions), $params);
+		$keys = implode(', ', array_map($q, $pk));
+		$select = 'SELECT ' . implode(', ', array_map($q, $columns)) . ' FROM ' . $q($table) . ' WHERE ' . implode(' AND ', $conditions);
+		$after = ' AND (' . $keys . ') > (' . implode(', ', array_fill(0, count($pk), '?')) . ')';
+		$order = ' ORDER BY ' . $keys . ' LIMIT ' . self::BATCH;
 		$delete = 'DELETE FROM ' . $q($table) . ' WHERE ' . implode(' AND ', array_map(fn (string $c): string => $q($c) . ' = ?', $pk));
 		$at = array_flip($columns);
 		$deleted = 0;
-		foreach ($rows as $row) {
-			$row = array_values(array_map(fn (mixed $v): mixed => is_resource($v) ? stream_get_contents($v) : $v, $row));
-			if (!self::matches($columns, $row, $where, $keep)) {
-				continue;
+		$last = [];
+		do {
+			$rows = $this->db->fetchAllNumeric($select . ($last === [] ? '' : $after) . $order, array_merge($params, $last));
+			foreach ($rows as $row) {
+				$row = array_values(array_map(fn (mixed $v): mixed => is_resource($v) ? stream_get_contents($v) : $v, $row));
+				$last = array_map(fn (string $c): mixed => $row[$at[$c]], $pk);
+				if (self::matches($columns, $row, $where, $keep)) {
+					$deleted += (int)$this->db->executeStatement($delete, $last);
+				}
 			}
-			$deleted += (int)$this->db->executeStatement($delete, array_map(fn (string $c): mixed => $row[$at[$c]], $pk));
-		}
+			if ($heartbeat !== null) {
+				$heartbeat();
+			}
+		} while (count($rows) === self::BATCH);
 		return $deleted;
 	}
 
@@ -412,11 +423,25 @@ final class DbDumper {
 		};
 		foreach ($where as $col => $wanted) {
 			$have = $value($col);
-			if ($have === null || (string)$have !== $wanted) {
+			if ($have === null || (string)self::scalar($have) !== $wanted) {
 				return false;
 			}
 		}
 		return $keep === null || $value($keep[0]) !== $keep[1];
+	}
+
+	/**
+	 * A value from the driver as the dump has it: drivers differ in returning numbers and booleans
+	 * as such or as text. A float in its shortest exact form (var_export, serialize_precision),
+	 * not the lossy 14 digits of a (string) cast.
+	 */
+	private static function scalar(mixed $value): mixed {
+		return match (true) {
+			is_float($value) => var_export($value, true),
+			is_bool($value) => $value ? '1' : '0',
+			is_int($value) => (string)$value,
+			default => $value,
+		};
 	}
 
 	/** @return list<string> the columns of a table here */
@@ -705,13 +730,8 @@ final class DbDumper {
 					} elseif (is_string($row[$i]) && !mb_check_encoding($row[$i], 'UTF-8')) {
 						// Keep invalid UTF-8 byte-exact instead of substituting characters.
 						$row[$i] = ['$b' => base64_encode($row[$i])];
-					} elseif (is_float($row[$i])) {
-						// var_export uses serialize_precision (shortest exact form), not the lossy
-						// 14-digit 'precision' of a (string) cast.
-						$row[$i] = var_export($row[$i], true);
-					} elseif (is_int($row[$i]) || is_bool($row[$i])) {
-						// Normalise: drivers differ in returning numbers as int or string.
-						$row[$i] = (string)(is_bool($row[$i]) ? (int)$row[$i] : $row[$i]);
+					} else {
+						$row[$i] = self::scalar($row[$i]);
 					}
 				}
 				yield [$key, json_encode($row, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];

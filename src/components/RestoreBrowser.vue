@@ -53,7 +53,7 @@
 					</tbody>
 				</table>
 			</div>
-			<p v-else class="ngb-muted">{{ t('ng_backup', 'This folder is empty.') }}</p>
+			<p v-else-if="!error" class="ngb-muted">{{ t('ng_backup', 'This folder is empty.') }}</p>
 			<NcButton v-if="here && path !== selected" variant="tertiary" @click="select(path, here)">{{ t('ng_backup', 'Select this folder') }}</NcButton>
 
 			<div v-if="selected" class="ngb-restore">
@@ -168,6 +168,7 @@ async function open(p) {
 	}
 	const mine = ++request
 	path.value = p
+	items.value = [] // if this fails, the rows of the folder before must not be selectable under this path
 	here.value = null
 	loading.value = true
 	error.value = ''

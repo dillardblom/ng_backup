@@ -165,8 +165,13 @@ Not for: files (section 5), a whole user (section 7), or a server that is lost (
 wanted: the same command can put the rows back from that backup.
 
 ```
+occ backup:status
 occ backup:run offsite -l before-db-repair
 ```
+
+Is a backup to this location already running? Let it finish first, and then run the command: it
+would otherwise continue that backup, whose copy of the database can be hours old. Note the id of
+the new restore point (`occ backup:list offsite`).
 
 **2. Choose the restore point** from before the problem (the date and time are in the list):
 
@@ -190,7 +195,8 @@ less /var/tmp/ngb-db/oc_appconfig.csv
 ```
 
 The first line has the column names. An empty field is NULL; binary columns are in base64. The
-files open in a spreadsheet too. Check that the rows are the ones you expect, and that there are
+files open in a spreadsheet too; text that a spreadsheet would run as a formula (it starts with
+`=`, `+`, `-` or `@`) has a `'` in front that is not in the database. Check that the rows are the ones you expect, and that there are
 not more of them than you meant.
 
 **5. Put back that same selection.** Use the same `-t` and `-w` as in step 4, without `-d`. The

@@ -23,6 +23,16 @@ class DbDumperMatchesTest extends TestCase {
 		$this->assertFalse(DbDumper::matches(self::COLUMNS, ['files', 'installed_version', '1', '2'], $where));
 	}
 
+	/** The live row must match exactly when the dump's row does: drivers return floats and booleans as such. */
+	public function testValuesFromTheDriverMatchAsInTheDump(): void {
+		foreach ([[1.0, '1.0'], [0.1, '0.1'], [false, '0'], [true, '1'], [7, '7']] as [$live, $dump]) {
+			$this->assertTrue(DbDumper::matches(['v'], [$live], ['v' => $dump]));
+			$this->assertTrue(DbDumper::matches(['v'], [$dump], ['v' => $dump]));
+		}
+		$this->assertFalse(DbDumper::matches(['v'], [1.0], ['v' => '1']));
+		$this->assertFalse(DbDumper::matches(['v'], [false], ['v' => '']));
+	}
+
 	public function testNullNeverMatchesAndAnUnknownColumnMatchesNothing(): void {
 		$this->assertFalse(DbDumper::matches(self::COLUMNS, ['files', 'enabled', null, '2'], ['configvalue' => '']));
 		$this->assertFalse(DbDumper::matches(self::COLUMNS, ['files', 'enabled', 'yes', '2'], ['nope' => 'yes']));

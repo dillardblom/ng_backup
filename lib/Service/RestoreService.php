@@ -330,12 +330,24 @@ final class RestoreService {
 				$found[$kind === 'trash' ? self::deletedName(substr($e['p'], strlen($root) + 1)) : self::versionName(substr($e['p'], strlen($root) + 1))] = $e;
 			}
 		}
-		if ($found === []) {
+		/** @var array<array-key, int> $emptyDirs folders without anything in them, with their times (the trash only) */
+		$emptyDirs = [];
+		foreach ($kind === 'trash' ? $repo->emptyDirs($snapshotId) : [] as [$dir, $mtime]) {
+			if (($dir === $logicalPath || str_starts_with($dir, $logicalPath . '/')) && str_starts_with($dir, $root . '/')) {
+				$emptyDirs[self::deletedName(substr($dir, strlen($root) + 1), true)] = $mtime;
+			}
+		}
+		if ($found === [] && $emptyDirs === []) {
 			throw new NotFoundException("No files at $logicalPath in snapshot $snapshotId");
 		}
 		/** @psalm-suppress MissingDependency IRootFolder extends a private interface; the same as for $this->root elsewhere */
 		$userFolder = $this->root->getUserFolder($uid);
-		$dest = $this->ensureFolder($userFolder, 'Restored ' . date('Y-m-d H.i') . ($kind === 'trash' ? ' (deleted files)' : ' (versions)'));
+		// A folder of its own for each restore: another restore point can have other content for the same name.
+		$name = $base = 'Restored ' . date('Y-m-d H.i') . ($kind === 'trash' ? ' (deleted files)' : ' (versions)');
+		for ($n = 2; $userFolder->nodeExists($name); $n++) {
+			$name = $base . ' ' . $n;
+		}
+		$dest = $userFolder->newFolder($name);
 		// Encrypted by server-side encryption: refused per file (restore those raw with occ backup:restore -d)
 		$this->sseContext = true;
 		$this->cleaned = [];
@@ -355,14 +367,20 @@ final class RestoreService {
 				$progress($restored, count($found), (string)$relPath);
 			}
 		}
+		foreach ($emptyDirs as $dir => $mtime) {
+			$this->ensureFolder($dest, (string)$dir)->touch($mtime);
+			if ($progress !== null) {
+				$progress($restored, count($found), (string)$dir); // keeps the lease alive too
+			}
+		}
 		return ['restored' => $restored, 'trashed' => 0, 'target' => $uid . ':' . $userFolder->getRelativePath($dest->getPath())];
 	}
 
 	/** "Folder.d1700000000/sub/a.txt" → "Folder (deleted <date>)/sub/a.txt": the first part carries the time it was deleted. */
-	public static function deletedName(string $rel): string {
+	public static function deletedName(string $rel, bool $isDir = false): string {
 		$parts = explode('/', $rel);
 		if (preg_match('/^(.+)\.d(\d{9,11})$/', $parts[0], $m)) {
-			$parts[0] = self::withSuffix($m[1], ' (deleted ' . date('Y-m-d H.i.s', (int)$m[2]) . ')', count($parts) === 1);
+			$parts[0] = self::withSuffix($m[1], ' (deleted ' . date('Y-m-d H.i.s', (int)$m[2]) . ')', !$isDir && count($parts) === 1);
 		}
 		return implode('/', $parts);
 	}

@@ -51,6 +51,9 @@ final class PackWriter {
 	/** Uploads at once, 1 to MAX_UPLOADS; more than one only where the location can (IUploadsAhead). */
 	public function setUploads(int $uploads): void {
 		$this->uploads = max(1, min(self::MAX_UPLOADS, $uploads));
+		while ($this->inFlight !== [] && count($this->inFlight) >= $this->uploads) {
+			$this->finishOldest();
+		}
 	}
 
 	/** Add a blob that is not yet in the repository. Returns the number of bytes added to the pack. */
@@ -151,7 +154,7 @@ final class PackWriter {
 	 * After a failure: wait for the other uploads in flight, keep those that made it (their
 	 * blobs are stored and need not be uploaded again) and forget the rest.
 	 */
-	private function drain(): void {
+	public function drain(): void {
 		while (($upload = array_shift($this->inFlight)) !== null) {
 			try {
 				/** @var IBackend&IUploadsAhead $backend */

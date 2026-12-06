@@ -40,6 +40,7 @@ dav PUT Hist/versioned.txt "version one" >/dev/null || fail "upload through WebD
 sleep 1
 dav PUT Hist/versioned.txt "version two" >/dev/null || fail "overwrite through WebDAV"
 dav PUT gone.txt "deleted one" >/dev/null && dav DELETE gone.txt >/dev/null || fail "delete through WebDAV"
+dav MKCOL Gone.dir >/dev/null && dav DELETE Gone.dir >/dev/null || fail "delete an empty folder through WebDAV"
 $X sh -c "ls $DATA/$U/files_versions/Hist/ | grep -q '^versioned.txt.v'" || fail "no version of versioned.txt"
 $X sh -c "ls $DATA/$U/files_trashbin/files/ | grep -q '^gone.txt.d'" || fail "gone.txt is not in the trash"
 # A Team folder (the groupfolders app) the user can write in
@@ -91,6 +92,9 @@ occ backup:restore ci "$SNAP" "data/$U/files_trashbin/files" >/dev/null || fail 
 occ backup:restore ci "$SNAP" "data/$U/files_versions/Hist" >/dev/null || fail "restore of the older versions"
 [ "$($X sh -c "find '$DATA/$U/files' -path '*/Restored * (versions)/Hist/versioned (version *).txt' -exec cat {} +")" = "version one" ] || fail "the older version is not back as 'Hist/versioned (version <date>).txt'"
 [ "$(dav GET 'Hist/versioned.txt')" = "version two" ] || fail "restoring versions changed the current file"
+occ backup:restore ci "$SNAP" "data/$U/files_versions/Hist" >/dev/null || fail "second restore of the older versions"
+[ "$($X sh -c "find '$DATA/$U/files' -name 'versioned (version *).txt' | wc -l")" = 2 ] || fail "a second restore of versions did not get a folder of its own"
+[ "$($X sh -c "find '$DATA/$U/files' -type d -path '*/Restored * (deleted files)/Gone.dir (deleted *)' | wc -l")" = 1 ] || fail "the deleted empty folder is not back as 'Gone.dir (deleted <date>)'"
 ok "deleted files and older versions: into a new folder, with their time in the name"
 
 # Team folder: through the files of a member, in place, with versions and the trash
@@ -135,6 +139,7 @@ ok "restore of all the user's files to a directory: identical, no spool left"
 occ config:app:set ngbtest flag --value=after >/dev/null; occ config:app:set ngbtest other --value=changed >/dev/null; occ config:app:set ngbtest new --value=since >/dev/null
 occ backup:restore:db ci "$SNAP" | grep -E "^oc_appconfig +[0-9]+ rows" >/dev/null || fail "backup:restore:db does not list the tables"
 occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest -d /tmp/ngb-rt-db >/dev/null || fail "backup:restore:db to a directory"
+[ "$($X stat -c %a /tmp/ngb-rt-db/oc_appconfig.csv)" = 600 ] || fail "others can read the exported CSV file"
 $X sh -c "head -1 /tmp/ngb-rt-db/oc_appconfig.csv | grep -q '^appid,configkey,configvalue' && grep -q '^ngbtest,flag,before,' /tmp/ngb-rt-db/oc_appconfig.csv && [ \$(wc -l < /tmp/ngb-rt-db/oc_appconfig.csv) -eq 3 ]" || fail "the CSV file of oc_appconfig is not as expected"
 $X sh -c "rm -rf /tmp/ngb-rt-db"
 [ "$(occ config:app:get ngbtest flag)" = after ] || fail "writing to a directory changed the database"

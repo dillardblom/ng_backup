@@ -63,6 +63,20 @@ class UploadsAheadTest extends TestCase {
 		$this->assertCount(2, $index->packs());
 	}
 
+	/** An error elsewhere in the backup, or a lower limit: what was started is waited for and indexed. */
+	public function testDrainAndALowerLimitSettleTheUploadsInFlight(): void {
+		foreach (['drain', 'lower'] as $how) {
+			$backend = new AheadBackend(new LocalBackend($this->tempDir()));
+			$packs = $this->writer($backend, 4, $index);
+			$packs->add('a', str_repeat('a', 1000), 1000, 0);
+			$packs->add('b', str_repeat('b', 1000), 1000, 0);
+			$this->assertSame(2, $backend->inFlight());
+			$how === 'drain' ? $packs->drain() : $packs->setUploads(1);
+			$this->assertSame(0, $backend->inFlight(), $how);
+			$this->assertCount(2, $index->packs(), $how);
+		}
+	}
+
 	public function testOnALocationThatCannotUploadAheadOneAtATime(): void {
 		$backend = new AheadBackend(new LocalBackend($this->tempDir()));
 		$backend->can = false;

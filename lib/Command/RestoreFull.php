@@ -51,8 +51,8 @@ command then lists those tables per app, and --skip-missing-tables leaves them o
 
 Nextcloud is in maintenance mode while the restore runs. Before the database is replaced, the
 restore waits until no other session on the database is busy (a background job or installation
-that was already running), for up to 2 minutes; if one still is, it stops without changing
-anything. Not on SQLite: there the restore waits for the database's write lock.
+that was already running), for up to 2 minutes; if one still is, it stops before it changes
+the database or files (apps that --install-apps installed stay). Not on SQLite: there the restore waits for the database's write lock.
 
 Steps: the database is replaced (consistent, in one transaction); the data directory is restored
 directly in place; config.php is merged in -- everything from the backup except the database

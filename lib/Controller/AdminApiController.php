@@ -222,14 +222,7 @@ final class AdminApiController extends Controller {
 	#[PasswordConfirmationRequired]
 	public function addTarget(string $name, string $backend, string $auth, array $options = [], string $path = 'ng_backup', ?float $maxGb = null, ?int $uploads = null): JSONResponse {
 		try {
-			if ($uploads !== null && ($uploads < 1 || $uploads > \OCA\NgBackup\Repository\PackWriter::MAX_UPLOADS)) {
-				// before add(): a location added and then refused would block the retry
-				throw new \InvalidArgumentException('Uploads at once: 1 to ' . \OCA\NgBackup\Repository\PackWriter::MAX_UPLOADS);
-			}
-			$r = $this->targets->add($name, $backend, $auth, $options, $path);
-			if ($uploads !== null && $uploads !== \OCA\NgBackup\Db\Target::DEFAULT_UPLOADS) {
-				$r['target'] = $this->targets->setUploads($r['target'], $uploads);
-			}
+			$r = $this->targets->add($name, $backend, $auth, $options, $path, uploads: $uploads);
 			if ($maxGb !== null && $maxGb > 0) {
 				$this->targets->setMaxBytes($r['target'], (int)round($maxGb * 1073741824));
 			}

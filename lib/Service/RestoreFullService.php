@@ -259,19 +259,28 @@ final class RestoreFullService {
 		$limit = max(0, \OCP\Server::get(\OCP\IAppConfig::class)->getValueInt(\OCA\NgBackup\AppInfo\Application::APP_ID, 'restore_full_wait_seconds', 120));
 		$deadline = time() + $limit;
 		$told = false;
-		while (($busy = $sessions->busy()) !== null && $busy !== []) {
+		while (true) {
+			try {
+				$busy = $sessions->busy() ?? [];
+				$beat();
+			} catch (\Throwable $e) {
+				// as when they stay busy: nothing has been replaced yet
+				throw new OtherDatabaseSessionsException('Could not check for other sessions on the database, so the restore did not start; the database and files were not changed: ' . $e->getMessage(), 0, $e);
+			}
+			if ($busy === []) {
+				break;
+			}
 			if (time() >= $deadline) {
 				throw new OtherDatabaseSessionsException(sprintf(
 					"Other sessions on the database are still busy after %d seconds, so the restore did not start:\n  %s\n"
 					. 'Maintenance mode keeps new work out, but a background job or an installation that was already running goes on. '
-					. 'Nothing was changed. Wait until they have finished (or stop them), then run the same command again.',
+					. 'The database and files were not changed. Wait until they have finished (or stop them), then run the same command again.',
 					$limit, implode("\n  ", $busy)));
 			}
 			if (!$told && $notice !== null) {
 				$notice(sprintf("Waiting until other sessions on the database have finished (up to %d seconds):\n  %s", $limit, implode("\n  ", $busy)));
 				$told = true;
 			}
-			$beat();
 			sleep(1);
 		}
 		if ($told && $notice !== null) {

@@ -82,7 +82,12 @@ final class UserRestoreService {
 				// Never import over a live account: export its current state first, so nothing
 				// is lost if the restore turns out to be the wrong choice.
 				$safety = new RepositoryExportDestination($repo, $originalUid, $beat);
-				$service->export($safety, $existing);
+				try {
+					$service->export($safety, $existing);
+				} catch (\Throwable $e) {
+					$repo->settlePacks();
+					throw $e;
+				}
 				$safetyManifestPath = $safety->manifestPath();
 				// Same race as UserBackupService::backupUser(): reopen the repository inside the
 				// catalog lock so the write builds on the latest generation.

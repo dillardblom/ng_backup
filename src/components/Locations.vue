@@ -295,10 +295,17 @@ async function save() {
 	}
 }
 
+const running = {} // the test of a location that runs now, as a promise
+
 async function test(target) {
 	if (testing[target.id]) {
 		return
 	}
+	running[target.id] = runTest(target)
+	await running[target.id]
+}
+
+async function runTest(target) {
 	testing[target.id] = true
 	delete keys[target.id]
 	delete tests[target.id]
@@ -329,6 +336,7 @@ async function pinKeys(target, server) {
 		await api.setHostKeys(target.id, server.map((key) => key.fingerprint))
 		delete keys[target.id]
 		emit('changed')
+		await running[target.id] // a test started before the pins were saved says nothing about them
 		await test(target)
 	} catch (e) {
 		error.value = e?.message || ''

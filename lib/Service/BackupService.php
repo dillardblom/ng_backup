@@ -303,6 +303,7 @@ final class BackupService {
 			}
 			return $saved;
 		} catch (\Throwable $e) {
+			$repo?->settlePacks();
 			$repo = null; // may hold blobs of a half-written pack: the next step opens it afresh
 			if ($loadedAt === null) {
 				// The run could not even be loaded: there is nothing fresh to mark as failed, and

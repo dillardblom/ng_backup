@@ -18,7 +18,8 @@ use OCP\Files\SimpleFS\ISimpleFolder;
  * every folder that is opened. A restore point never changes, so a listing never goes stale.
  *
  * A listing file is gzip: a header line, then one line per folder with its direct children
- * ("<folder as JSON>\t<children as JSON>"). Opening a folder reads the file up to its line.
+ * ("<folder as JSON>\t<children as JSON>"), then an end line. Opening a folder reads the file up to
+ * its line.
  *
  * Normally one file holds the whole restore point. When that does not fit in the memory limit
  * (budget()), the file list is still read once for the folder that was opened, and a marker file
@@ -33,6 +34,8 @@ final class BrowseCache {
 	public const FOLDER = 'browse';
 	private const KEEP = 5;
 	private const HEADER = "ngb-browse 1\n";
+	/** Last line of a listing: without it, a folder that is not found may be in the part that is missing. */
+	private const END = "end\n";
 	/** Suffix of a listing's name: that part was too big to hold, only its own children are kept. */
 	private const TOO_BIG = '.big';
 	private const JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
@@ -137,12 +140,14 @@ final class BrowseCache {
 					return null;
 				}
 				$key = json_encode($dir, self::JSON) . "\t";
+				$last = '';
 				while (($line = @fgets($fh)) !== false) {
+					$last = $line;
 					if (str_starts_with($line, $key)) {
 						return self::decode(substr($line, strlen($key)));
 					}
 				}
-				return $whole ? [] : null; // not a folder in this restore point
+				return $whole && $last === self::END ? [] : null; // not a folder in this restore point, or cut off
 			} finally {
 				fclose($fh);
 			}
@@ -175,8 +180,8 @@ final class BrowseCache {
 		$prefix = $root === '' ? '' : $root . '/';
 		/** @var array<array-key, array<array-key, array{0:string, 1:string, 2:int, 3:int|null, 4:int}>> $tree folder names that are numbers become int keys */
 		$tree = [];
-		/** @var array<array-key, array{0:string, 1:string, 2:int, 3:int|null, 4:int}>|null $children set when the tree does not fit */
-		$children = null;
+		/** @var array<array-key, array{0:string, 1:string, 2:int, 3:int|null, 4:int}>|null $children set when the tree does not fit, or cannot be kept */
+		$children = $folder === null ? [] : null;
 		$start = memory_get_usage();
 		$n = 0;
 		foreach ($entries() as $e) {
@@ -212,6 +217,10 @@ final class BrowseCache {
 			}
 			if ($prefix !== '' && !str_starts_with($path, $prefix)) {
 				continue;
+			}
+			if ($children === null && ++$n % 4096 === 0 && memory_get_usage() - $start > $budget) {
+				$children = $tree[$dir] ?? [];
+				$tree = [];
 			}
 			if ($children !== null) {
 				$under = $dir === '' ? '' : $dir . '/';
@@ -256,7 +265,7 @@ final class BrowseCache {
 			}
 		}
 		unset($tree);
-		$this->write($folder, $base, self::file($base, $root), $out);
+		$this->write($folder, $base, self::file($base, $root), $out . self::END);
 		return $result;
 	}
 

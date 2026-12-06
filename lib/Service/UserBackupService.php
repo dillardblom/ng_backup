@@ -37,7 +37,12 @@ final class UserBackupService {
 		return $this->withSharedLock($target, function (callable $refresh) use ($target, $user, $service) {
 			$repo = $this->targets->repository($target);
 			$dest = new RepositoryExportDestination($repo, $user->getUID(), LeaseService::throttled($refresh));
-			$service->export($dest, $user);
+			try {
+				$service->export($dest, $user);
+			} catch (\Throwable $e) {
+				$repo->settlePacks();
+				throw $e;
+			}
 			// A short exclusive lock around the catalog write only: the shared lock above
 			// allows another concurrent backup (full or per-user) to be writing the catalog at
 			// the same time. The repository is reopened inside the lock, so the write builds on

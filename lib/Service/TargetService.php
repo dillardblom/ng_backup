@@ -57,7 +57,10 @@ final class TargetService {
 	 * @param ?callable(int, int): void $progress reading an existing repository's index: files done, and in all
 	 * @return array{target: Target, created: bool}
 	 */
-	public function add(string $name, string $backend, string $auth, array $options, string $basePath, ?callable $progress = null, bool $repairConfig = false): array {
+	public function add(string $name, string $backend, string $auth, array $options, string $basePath, ?callable $progress = null, bool $repairConfig = false, ?int $uploads = null): array {
+		if ($uploads !== null) {
+			self::checkUploads($uploads); // before anything is made on the location
+		}
 		$this->validateName($name);
 		$this->requireUsableBackend($backend);
 		$options = $this->withValidPins($backend, $options);
@@ -103,6 +106,9 @@ final class TargetService {
 		$target->setSchedule($first?->getSchedule() ?? '');
 		$target->setScheduleZone($first?->getScheduleZone());
 		$target->setScheduleSince(time());
+		if ($uploads !== null && $uploads !== Target::DEFAULT_UPLOADS) {
+			$target->setUploads($uploads);
+		}
 		$target = $this->mapper->insert($target);
 		$pins = HostKeys::pinned($options);
 		if ($pins !== []) {
@@ -580,11 +586,15 @@ final class TargetService {
 
 	/** Uploads at once for backups, 1 to PackWriter::MAX_UPLOADS (only where the location can, see canUploadAhead()). */
 	public function setUploads(Target $target, int $uploads): Target {
+		self::checkUploads($uploads);
+		$target->setUploads($uploads);
+		return $this->mapper->update($target);
+	}
+
+	private static function checkUploads(int $uploads): void {
 		if ($uploads < 1 || $uploads > \OCA\NgBackup\Repository\PackWriter::MAX_UPLOADS) {
 			throw new \InvalidArgumentException('Uploads at once: 1 to ' . \OCA\NgBackup\Repository\PackWriter::MAX_UPLOADS);
 		}
-		$target->setUploads($uploads);
-		return $this->mapper->update($target);
 	}
 
 	/** Whether backups to this location can have several uploads at once (S3, for now). */

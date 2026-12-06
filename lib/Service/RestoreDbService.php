@@ -43,8 +43,8 @@ final class RestoreDbService {
 
 	/**
 	 * Write tables of the dump to $dir, one CSV file per table (<table>.csv, a header line with
-	 * the column names). NULL is an empty field, binary columns are base64. Nothing in the
-	 * database changes.
+	 * the column names). NULL is an empty field, binary columns are base64, and text that a
+	 * spreadsheet would run as a formula gets a ' in front. Nothing in the database changes.
 	 *
 	 * @param list<string> $names tables, with or without the table prefix; empty: all
 	 * @param array<string, string> $where column => value
@@ -76,17 +76,26 @@ final class RestoreDbService {
 		$written = [];
 		foreach ($tables as $table => $info) {
 			$path = $dir . '/' . $table . '.csv';
-			$fh = fopen($path, 'xb');
+			$old = umask(0077); // only for the owner, also in a directory that others can read
+			try {
+				$fh = fopen($path, 'xb');
+			} finally {
+				umask($old);
+			}
 			if ($fh === false) {
 				throw new \RuntimeException('Cannot write ' . $path);
 			}
 			try {
 				$n = 0;
+				$read = 0;
 				$header = false;
 				foreach (DbDumper::rows($repo, $info) as [$columns, $binary, $row]) {
 					if (!$header) {
 						self::writeCsv($fh, $columns, $path);
 						$header = true;
+					}
+					if (++$read % 1000 === 0) {
+						$beat(); // also while no row matches
 					}
 					if (!DbDumper::matches($columns, $row, $where)) {
 						continue;
@@ -94,12 +103,10 @@ final class RestoreDbService {
 					$out = [];
 					foreach ($columns as $i => $col) {
 						$value = $row[$i];
-						$out[] = $value === null ? '' : (isset($binary[$col]) ? base64_encode((string)$value) : (string)$value);
+						$out[] = $value === null ? '' : (isset($binary[$col]) ? base64_encode((string)$value) : self::noFormula((string)$value));
 					}
 					self::writeCsv($fh, $out, $path);
-					if (++$n % 1000 === 0) {
-						$beat();
-					}
+					$n++;
 				}
 				if (!$header) {
 					self::writeCsv($fh, DbDumper::columns($repo, $info), $path);
@@ -126,6 +133,30 @@ final class RestoreDbService {
 		if ($names === []) {
 			throw new \InvalidArgumentException('Name the tables to restore (--tables). To restore the whole database, use occ backup:restore:full on a fresh installation.');
 		}
+		$report = null;
+		try {
+			// The lock before the repository is opened: a cleanup must not repack what its index points at.
+			return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $names, $where, $notice, &$report): array {
+				return $this->restoreLocked($target, $snapshotId, $names, $where, $notice, LeaseService::throttled($refresh), $report);
+			});
+		} catch (DatabaseAlreadyRestoredException $e) {
+			throw $e;
+		} catch (\Throwable $e) {
+			/** @psalm-suppress TypeDoesNotContainType set by reference in restoreLocked() */
+			if ($report !== null) {
+				throw new DatabaseAlreadyRestoredException('The rows were put back, but finishing up failed: ' . $e->getMessage(), 0, $e);
+			}
+			throw $e;
+		}
+	}
+
+	/**
+	 * @param list<string> $names
+	 * @param array<string, string> $where
+	 * @param array<string, array{deleted: int, inserted: int}>|null $report set once the rows are committed
+	 * @return array<string, array{deleted: int, inserted: int}>
+	 */
+	private function restoreLocked(Target $target, string $snapshotId, array $names, array $where, ?\Closure $notice, callable $beat, ?array &$report): array {
 		$prefix = $this->prefix();
 		$repo = $this->targets->repository($target);
 		$manifest = $this->manifest($repo, $snapshotId);
@@ -151,28 +182,37 @@ final class RestoreDbService {
 		$this->checkWhere($repo, $tables, $where);
 		$keep = [$prefix . 'appconfig' => ['appid', Application::APP_ID]];
 
-		return $this->withSharedLock($target, function (callable $refresh) use ($dumper, $repo, $tables, $where, $keep, $notice): array {
-			$beat = LeaseService::throttled($refresh);
-			$wasInMaintenance = $this->config->getSystemValueBool('maintenance', false);
-			$this->config->setSystemValue('maintenance', true);
-			$report = null;
+		$wasInMaintenance = $this->config->getSystemValueBool('maintenance', false);
+		$this->config->setSystemValue('maintenance', true);
+		$failure = null;
+		$done = [];
+		try {
+			$this->restoreFull->waitForOtherSessions($beat, $notice);
+			$done = $report = $dumper->restoreRows($repo, $tables, $where, $keep, $beat);
+		} catch (\Throwable $e) {
+			$failure = $e;
+		}
+		// one transaction: after an error nothing changed, so the instance can open again
+		if (!$wasInMaintenance) {
 			try {
-				$this->restoreFull->waitForOtherSessions($beat, $notice);
-				$report = $dumper->restoreRows($repo, $tables, $where, $keep, $beat);
-			} finally {
-				// one transaction: after an error nothing changed, so the instance can open again
-				if (!$wasInMaintenance) {
-					try {
-						$this->config->setSystemValue('maintenance', false);
-					} catch (\Throwable $e) {
-						if ($report !== null) {
-							throw new DatabaseAlreadyRestoredException('The rows were put back, but maintenance mode could not be switched off (' . $e->getMessage() . '): run occ maintenance:mode --off', 0, $e);
-						}
-					}
+				$this->config->setSystemValue('maintenance', false);
+			} catch (\Throwable $e) {
+				$stuck = 'maintenance mode could not be switched off (' . $e->getMessage() . '): run occ maintenance:mode --off';
+				if ($failure === null) {
+					throw new DatabaseAlreadyRestoredException('The rows were put back, but ' . $stuck, 0, $e);
 				}
+				throw new \RuntimeException($failure->getMessage() . "\nAlso, " . $stuck, 0, $failure);
 			}
-			return $report;
-		});
+		}
+		if ($failure !== null) {
+			throw $failure;
+		}
+		return $done;
+	}
+
+	/** Users choose part of this text (names, settings); numbers such as -1 stay as they are. */
+	public static function noFormula(string $value): string {
+		return $value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true) && !is_numeric($value) ? "'" . $value : $value;
 	}
 
 	/**

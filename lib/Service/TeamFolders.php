@@ -71,7 +71,7 @@ final class TeamFolders {
 	}
 
 	/**
-	 * The Team folder, seen through the files of a member who may create and change files in it:
+	 * The Team folder, seen through the files of a member who may create, change and delete files in it:
 	 * $preferUid first (the administrator who started the restore), then the others.
 	 *
 	 * @return array{0: Folder, 1: string} the folder and the member's user id
@@ -87,7 +87,10 @@ final class TeamFolders {
 		foreach ($uids as $uid) {
 			try {
 				foreach ($this->root->getUserFolder($uid)->getById($folder['rootId']) as $node) {
-					if ($node instanceof Folder && $node->isCreatable() && $node->isUpdateable()) {
+					// Delete too: a restore removes its temporary files, and replace the extra ones. Asked
+					// from the storage, as the mount point itself can never be deleted.
+					if ($node instanceof Folder && $node->isCreatable() && $node->isUpdateable()
+						&& $node->getStorage()->isDeletable($node->getInternalPath())) {
 						return [$node, $uid];
 					}
 				}
@@ -95,6 +98,6 @@ final class TeamFolders {
 				// a user that cannot be set up (disabled, removed): the next one
 			}
 		}
-		throw new \RuntimeException(sprintf('NG Backup writes into Team folder "%s" through the files of a member who can change files in it, and found none who has used Nextcloud since. Ask a member with write access to log in once and restore again, or restore it into a directory with occ backup:restore --to-directory.', $folder['mountPoint']));
+		throw new \RuntimeException(sprintf('NG Backup writes into Team folder "%s" through the files of a member who can change and delete files in it, and found none who has used Nextcloud since. Ask a member with write and delete access to log in once and restore again, or restore it into a directory with occ backup:restore --to-directory.', $folder['mountPoint']));
 	}
 }
