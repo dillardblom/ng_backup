@@ -17,17 +17,25 @@ use OCP\Files\SimpleFS\ISimpleFolder;
  * the web interface does not read and decrypt the whole file list from the location again for
  * every folder that is opened. A restore point never changes, so a listing never goes stale.
  *
- * One gzip file per restore point: a header line, then one line per folder with its direct
- * children ("<folder as JSON>\t<children as JSON>"). Opening a folder reads the file up to its
- * line. Only the listings of the KEEP restore points built last are kept; the folder is left out of
+ * A listing file is gzip: a header line, then one line per folder with its direct children
+ * ("<folder as JSON>\t<children as JSON>"). Opening a folder reads the file up to its line.
+ *
+ * Normally one file holds the whole restore point. When that does not fit in the memory limit
+ * (budget()), the file list is still read once for the folder that was opened, and a marker file
+ * ("….big") keeps that folder's own children. Each folder opened below it gets a file of its own
+ * part of the tree when that fits, or a marker again, one level deeper each time. So a very large
+ * restore point waits once for each large folder that is opened, not on every click.
+ *
+ * Only the files of the KEEP restore points written to last are kept; the folder is left out of
  * backups (BackupService::excludes()).
  */
 final class BrowseCache {
 	public const FOLDER = 'browse';
 	private const KEEP = 5;
 	private const HEADER = "ngb-browse 1\n";
-	/** Marker next to a listing's name: too big to build within the memory limit (see children()). */
+	/** Suffix of a listing's name: that part was too big to hold, only its own children are kept. */
 	private const TOO_BIG = '.big';
+	private const JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 
 	public function __construct(
 		private IAppData $appData,
@@ -40,34 +48,56 @@ final class BrowseCache {
 	 * @return list<array{name:string, type:string, size:int, mtime:int|null, files:int}>
 	 */
 	public function children(Target $target, string $snapshotId, string $dir, callable $entries, callable $emptyDirs): array {
-		$name = sha1($target->getId() . '/' . $snapshotId) . '.gz';
+		$base = sha1($target->getId() . '/' . $snapshotId);
 		try {
 			$folder = $this->folder();
-			if ($folder->fileExists($name . self::TOO_BIG)) {
-				return self::scan($dir, $entries, $emptyDirs);
-			}
-			$found = $folder->fileExists($name) ? $this->lookup($folder, $name, $dir) : null;
+			[$root, $found] = $this->cached($folder, $base, $dir);
 		} catch (\Throwable) {
 			$folder = null; // no app data: browsing works, only without the cache
-			$found = null;
+			[$root, $found] = ['', null];
 		}
-		if ($found !== null) {
-			return $found;
+		return $found ?? $this->build($folder, $base, $root, $dir, $entries, $emptyDirs, self::budget());
+	}
+
+	/**
+	 * The children of $dir from a listing file (null: not there), and the part of the tree to build
+	 * when they are not.
+	 *
+	 * @return array{0:string, 1:list<array{name:string, type:string, size:int, mtime:int|null, files:int}>|null}
+	 */
+	private function cached(ISimpleFolder $folder, string $base, string $dir): array {
+		$whole = self::file($base, '');
+		if ($folder->fileExists($whole)) {
+			return ['', $this->lookup($folder, $whole, $dir)];
 		}
-		try {
-			return $this->build($folder, $name, $dir, $entries, $emptyDirs, self::budget());
-		} catch (\OverflowException) {
-			// Too many folders and files to hold within the memory limit: read the file list again for
-			// every folder, as before this cache, and remember that for this restore point.
-			try {
-				$folder?->newFile($name . self::TOO_BIG, '');
-			} catch (\Throwable) {
+		if (!$folder->fileExists($whole . self::TOO_BIG)) {
+			return ['', null];
+		}
+		// Too big as a whole: the part of $dir or of a folder above it, if one was opened before.
+		for ($at = $dir; ; $at = self::parent($at)) {
+			$file = self::file($base, $at);
+			if ($at !== '' && $folder->fileExists($file)) {
+				return [$at, $this->lookup($folder, $file, $dir)];
 			}
-			return self::scan($dir, $entries, $emptyDirs);
+			if ($folder->fileExists($file . self::TOO_BIG)) {
+				return [$dir, $at === $dir ? $this->lookup($folder, $file . self::TOO_BIG, $dir, false) : null];
+			}
+			if ($at === '') {
+				return [$dir, null];
+			}
 		}
 	}
 
-	/** Bytes the listings of one restore point may take while they are built: a third of what is left. */
+	private static function file(string $base, string $root): string {
+		return $root === '' ? $base . '.gz' : $base . '-' . sha1($root) . '.gz';
+	}
+
+	private static function parent(string $dir): string {
+		$slash = strrpos($dir, '/');
+		return $slash === false ? '' : substr($dir, 0, $slash);
+	}
+
+	/** Bytes the listings of one part of a restore point may take while they are built: a third of what is left. */
 	private static function budget(): int {
 		$raw = strtolower(trim((string)ini_get('memory_limit')));
 		if ($raw === '' || $raw === '-1') {
@@ -82,41 +112,6 @@ final class BrowseCache {
 		return max(16 << 20, intdiv($limit - memory_get_usage(), 3));
 	}
 
-	/**
-	 * The children of $dir, read from the whole file list without keeping more than them.
-	 *
-	 * @param callable(): iterable<array{p:string, s:int, m:int, ...}> $entries
-	 * @param callable(): iterable<array{0:string, 1:int}> $emptyDirs
-	 * @return list<array{name:string, type:string, size:int, mtime:int|null, files:int}>
-	 */
-	private static function scan(string $dir, callable $entries, callable $emptyDirs): array {
-		$prefix = $dir === '' ? '' : $dir . '/';
-		$children = [];
-		foreach ($entries() as $e) {
-			if ($prefix !== '' && !str_starts_with($e['p'], $prefix)) {
-				continue;
-			}
-			$rest = substr($e['p'], strlen($prefix));
-			$slash = strpos($rest, '/');
-			$name = $slash === false ? $rest : substr($rest, 0, $slash);
-			$c = $children[$name] ?? ['name' => $name, 'type' => $slash === false ? 'file' : 'dir', 'size' => 0, 'mtime' => null, 'files' => 0];
-			$c['size'] += $e['s'];
-			$c['files']++;
-			if ($slash === false) {
-				$c['mtime'] = $e['m'];
-			}
-			$children[$name] = $c;
-		}
-		foreach ($emptyDirs() as [$path]) {
-			if ($prefix === '' || str_starts_with($path, $prefix)) {
-				$name = explode('/', substr($path, strlen($prefix)), 2)[0];
-				$children[$name] ??= ['name' => $name, 'type' => 'dir', 'size' => 0, 'mtime' => null, 'files' => 0];
-			}
-		}
-		ksort($children, SORT_STRING);
-		return array_values($children);
-	}
-
 	private function folder(): ISimpleFolder {
 		try {
 			return $this->appData->getFolder(self::FOLDER);
@@ -125,8 +120,11 @@ final class BrowseCache {
 		}
 	}
 
-	/** @return list<array{name:string, type:string, size:int, mtime:int|null, files:int}>|null null: the file cannot be used */
-	private function lookup(ISimpleFolder $folder, string $name, string $dir): ?array {
+	/**
+	 * @param bool $whole false for a marker file: a folder that is not in it is not known, rather than not there
+	 * @return list<array{name:string, type:string, size:int, mtime:int|null, files:int}>|null null: the file cannot be used
+	 */
+	private function lookup(ISimpleFolder $folder, string $name, string $dir, bool $whole = true): ?array {
 		try {
 			$file = $folder->getFile($name);
 			$fh = $file->read();
@@ -135,16 +133,16 @@ final class BrowseCache {
 			}
 			try {
 				stream_filter_append($fh, 'zlib.inflate', STREAM_FILTER_READ, ['window' => 31]);
-				if (fgets($fh) !== self::HEADER) {
+				if (@fgets($fh) !== self::HEADER) { // damaged: no notice in the log, it is built again
 					return null;
 				}
-				$key = json_encode($dir, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\t";
-				while (($line = fgets($fh)) !== false) {
+				$key = json_encode($dir, self::JSON) . "\t";
+				while (($line = @fgets($fh)) !== false) {
 					if (str_starts_with($line, $key)) {
 						return self::decode(substr($line, strlen($key)));
 					}
 				}
-				return []; // not a folder in this restore point
+				return $whole ? [] : null; // not a folder in this restore point
 			} finally {
 				fclose($fh);
 			}
@@ -165,23 +163,37 @@ final class BrowseCache {
 	}
 
 	/**
+	 * Reads the file list once for the part of the tree under $root, writes its listing file and
+	 * returns the children of $dir (in that part). When the part does not fit in $budget, only the
+	 * children of $dir are counted from then on, and written as $root's marker file.
+	 *
 	 * @param callable(): iterable<array{p:string, s:int, m:int, ...}> $entries
 	 * @param callable(): iterable<array{0:string, 1:int}> $emptyDirs
 	 * @return list<array{name:string, type:string, size:int, mtime:int|null, files:int}>
 	 */
-	private function build(?ISimpleFolder $folder, string $name, string $dir, callable $entries, callable $emptyDirs, int $budget): array {
+	private function build(?ISimpleFolder $folder, string $base, string $root, string $dir, callable $entries, callable $emptyDirs, int $budget): array {
+		$prefix = $root === '' ? '' : $root . '/';
 		/** @var array<array-key, array<array-key, array{0:string, 1:string, 2:int, 3:int|null, 4:int}>> $tree folder names that are numbers become int keys */
 		$tree = [];
+		/** @var array<array-key, array{0:string, 1:string, 2:int, 3:int|null, 4:int}>|null $children set when the tree does not fit */
+		$children = null;
 		$start = memory_get_usage();
 		$n = 0;
 		foreach ($entries() as $e) {
-			if (++$n % 4096 === 0 && memory_get_usage() - $start > $budget) {
-				unset($tree);
-				throw new \OverflowException('Too many files to list within the memory limit');
+			if ($prefix !== '' && !str_starts_with($e['p'], $prefix)) {
+				continue;
 			}
-			$parts = explode('/', $e['p']);
+			if ($children === null && ++$n % 4096 === 0 && memory_get_usage() - $start > $budget) {
+				$children = $tree[$dir] ?? [];
+				$tree = [];
+			}
+			if ($children !== null) {
+				self::count($children, $dir, $e);
+				continue;
+			}
+			$parts = explode('/', substr($e['p'], strlen($prefix)));
 			$last = count($parts) - 1;
-			$parent = '';
+			$parent = $root;
 			foreach ($parts as $i => $part) {
 				$isFile = $i === $last;
 				$tree[$parent][$part] ??= [$part, $isFile ? 'file' : 'dir', 0, null, 0];
@@ -194,51 +206,131 @@ final class BrowseCache {
 			}
 		}
 		foreach ($emptyDirs() as [$path]) {
-			$parent = '';
-			foreach (explode('/', $path) as $part) {
+			if ($path === $root && $children === null) {
+				$tree[$root] ??= []; // the opened folder itself is empty
+				continue;
+			}
+			if ($prefix !== '' && !str_starts_with($path, $prefix)) {
+				continue;
+			}
+			if ($children !== null) {
+				$under = $dir === '' ? '' : $dir . '/';
+				if ($under === '' || str_starts_with($path, $under)) {
+					$name = explode('/', substr($path, strlen($under)), 2)[0];
+					$children[$name] ??= [$name, 'dir', 0, null, 0];
+				}
+				continue;
+			}
+			$parent = $root;
+			foreach (explode('/', substr($path, strlen($prefix))) as $part) {
 				$tree[$parent][$part] ??= [$part, 'dir', 0, null, 0];
 				$parent = $parent === '' ? $part : $parent . '/' . $part;
 				$tree[$parent] ??= [];
 			}
 		}
+
+		if ($children !== null) {
+			$line = self::line($dir, $children);
+			try {
+				if ($folder?->fileExists(self::file($base, $root))) {
+					$folder->getFile(self::file($base, $root))->delete(); // a damaged one, it would come first
+				}
+			} catch (\Throwable) {
+			}
+			if ($root !== $dir) {
+				$this->write($folder, $base, self::file($base, $root) . self::TOO_BIG, self::HEADER);
+			}
+			$this->write($folder, $base, self::file($base, $dir) . self::TOO_BIG, self::HEADER . $line);
+			return self::decode(self::rowsOf($line));
+		}
+		if ($tree === []) {
+			return []; // not a folder in this restore point
+		}
 		$out = self::HEADER;
 		$result = [];
-		foreach ($tree as $parent => $children) {
-			ksort($children, SORT_STRING);
-			$rows = array_values($children);
-			$out .= json_encode((string)$parent, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\t"
-				. json_encode($rows, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+		foreach ($tree as $parent => $rows) {
+			$line = self::line((string)$parent, $rows);
+			$out .= $line;
 			if ((string)$parent === $dir) {
-				$result = self::decode((string)json_encode($rows, JSON_INVALID_UTF8_SUBSTITUTE));
+				$result = self::decode(self::rowsOf($line));
 			}
 		}
 		unset($tree);
+		$this->write($folder, $base, self::file($base, $root), $out);
+		return $result;
+	}
+
+	/**
+	 * Counts a file in the children of $dir.
+	 *
+	 * @param array<array-key, array{0:string, 1:string, 2:int, 3:int|null, 4:int}> $children
+	 * @param array{p:string, s:int, m:int, ...} $e
+	 */
+	private static function count(array &$children, string $dir, array $e): void {
+		$under = $dir === '' ? '' : $dir . '/';
+		if ($under !== '' && !str_starts_with($e['p'], $under)) {
+			return;
+		}
+		$rest = substr($e['p'], strlen($under));
+		$slash = strpos($rest, '/');
+		$name = $slash === false ? $rest : substr($rest, 0, $slash);
+		$children[$name] ??= [$name, $slash === false ? 'file' : 'dir', 0, null, 0];
+		$children[$name][2] += $e['s'];
+		$children[$name][4]++;
+		if ($slash === false) {
+			$children[$name][3] = $e['m'];
+		}
+	}
+
+	/**
+	 * One folder's line in a listing file, children sorted by name.
+	 *
+	 * @param array<array-key, array{0:string, 1:string, 2:int, 3:int|null, 4:int}> $children
+	 */
+	private static function line(string $dir, array $children): string {
+		ksort($children, SORT_STRING);
+		return json_encode($dir, self::JSON) . "\t" . json_encode(array_values($children), self::JSON) . "\n";
+	}
+
+	/** The children part of a line: the folder name is JSON, so it has no tab of its own. */
+	private static function rowsOf(string $line): string {
+		return rtrim(explode("\t", $line, 2)[1] ?? '[]', "\n");
+	}
+
+	private function write(?ISimpleFolder $folder, string $base, string $name, string $content): void {
 		if ($folder === null) {
-			return $result;
+			return;
 		}
 		try {
-			$gz = (string)gzencode($out, 6);
+			$gz = (string)gzencode($content, 6);
 			if ($folder->fileExists($name)) {
 				$folder->getFile($name)->putContent($gz); // a damaged one
 			} else {
 				$folder->newFile($name, $gz);
 			}
-			$this->trim($folder, $name);
+			$this->trim($folder, $base);
 		} catch (\Throwable) {
 			// No room or no write access: browsing works, only without the cache.
 		}
-		return $result;
 	}
 
-	/** Keep the KEEP most recently written listings. */
-	private function trim(ISimpleFolder $folder, string $keep): void {
+	/** Keep the files of the KEEP restore points written to last, and those of $base. */
+	private function trim(ISimpleFolder $folder, string $base): void {
 		$files = $folder->getDirectoryListing();
-		if (count($files) <= self::KEEP) {
+		/** @var array<string, int> $latest restore point => last written */
+		$latest = [];
+		foreach ($files as $f) {
+			$point = 'p' . substr($f->getName(), 0, 40); // 'p': never an int key
+			$latest[$point] = max($latest[$point] ?? 0, $f->getMTime());
+		}
+		if (count($latest) <= self::KEEP) {
 			return;
 		}
-		usort($files, static fn ($a, $b) => $b->getMTime() <=> $a->getMTime());
-		foreach (array_slice($files, self::KEEP) as $f) {
-			if ($f->getName() !== $keep) {
+		arsort($latest);
+		$keep = array_slice(array_keys($latest), 0, self::KEEP);
+		$keep[] = 'p' . $base;
+		foreach ($files as $f) {
+			if (!in_array('p' . substr($f->getName(), 0, 40), $keep, true)) {
 				$f->delete();
 			}
 		}

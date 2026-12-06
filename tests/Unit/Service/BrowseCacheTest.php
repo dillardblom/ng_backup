@@ -103,28 +103,70 @@ class BrowseCacheTest extends TestCase {
 		$this->assertSame(2, $this->reads);
 	}
 
-	/** Too many folders for the memory limit: listed from the file list each time, as before the cache. */
-	public function testTooBigForTheMemoryLimitIsListedWithoutTheCache(): void {
+	/**
+	 * Too many folders for the memory limit: the file list is read once for each large folder that
+	 * is opened, and a part of the tree that fits is kept for the folders below it.
+	 */
+	public function testTooBigForTheMemoryLimitKeepsTheOpenedParts(): void {
 		$cache = $this->cache();
 		$many = function (): iterable {
 			$this->reads++;
 			for ($i = 0; $i < 200000; $i++) {
-				yield ['p' => "data/alice/files/d$i/f.txt", 's' => 1, 'm' => $i];
+				yield ['p' => 'data/alice/files/g' . ($i % 50) . "/d$i/f.txt", 's' => 1, 'm' => $i];
 			}
 			yield ['p' => 'data/bob/files/x.txt', 's' => 7, 'm' => 9];
+			yield ['p' => 'data/bob/files/Sub/y.txt', 's' => 3, 'm' => 8];
 		};
+		$empty = static fn (): iterable => [['data/carol/files', 5]];
+		$t = $this->target(1);
+		$data = [['name' => 'alice', 'type' => 'dir', 'size' => 200000, 'mtime' => null, 'files' => 200000],
+			['name' => 'bob', 'type' => 'dir', 'size' => 10, 'mtime' => null, 'files' => 2],
+			['name' => 'carol', 'type' => 'dir', 'size' => 0, 'mtime' => null, 'files' => 0]];
+		$this->files[sha1('1/big') . '.gz'] = ['damaged', 1]; // must not shadow what replaces it
 		$old = ini_set('memory_limit', (string)(memory_get_usage() + (40 << 20)));
 		try {
-			$this->assertSame([['name' => 'alice', 'type' => 'dir', 'size' => 200000, 'mtime' => null, 'files' => 200000],
-				['name' => 'bob', 'type' => 'dir', 'size' => 7, 'mtime' => null, 'files' => 1]],
-				$cache->children($this->target(1), 'big', 'data', $many, self::emptyDirs()));
-			$this->assertSame([['name' => 'x.txt', 'type' => 'file', 'size' => 7, 'mtime' => 9, 'files' => 1]],
-				$cache->children($this->target(1), 'big', 'data/bob/files', $many, self::emptyDirs()));
+			$this->assertSame($data, $cache->children($t, 'big', 'data', $many, $empty));
+			$this->assertSame(1, $this->reads, 'too big, still read once');
+			$this->assertSame($data, $cache->children($t, 'big', 'data', $many, $empty));
+			$this->assertSame(1, $this->reads, 'the children of a large folder are kept');
+
+			$this->assertSame([['name' => 'files', 'type' => 'dir', 'size' => 10, 'mtime' => null, 'files' => 2]],
+				$cache->children($t, 'big', 'data/bob', $many, $empty));
+			$this->assertSame(2, $this->reads);
+			$this->assertSame([['name' => 'Sub', 'type' => 'dir', 'size' => 3, 'mtime' => null, 'files' => 1],
+				['name' => 'x.txt', 'type' => 'file', 'size' => 7, 'mtime' => 9, 'files' => 1]],
+				$cache->children($t, 'big', 'data/bob/files', $many, $empty));
+			$this->assertSame([['name' => 'y.txt', 'type' => 'file', 'size' => 3, 'mtime' => 8, 'files' => 1]],
+				$cache->children($t, 'big', 'data/bob/files/Sub', $many, $empty));
+			$this->assertSame([], $cache->children($t, 'big', 'data/bob/nothing', $many, $empty));
+			$this->assertSame(2, $this->reads, 'the folders below bob come from its part of the tree');
+
+			$this->assertSame([['name' => 'files', 'type' => 'dir', 'size' => 200000, 'mtime' => null, 'files' => 200000]],
+				$cache->children($t, 'big', 'data/alice', $many, $empty));
+			$this->assertSame(3, $this->reads, 'alice is too big as well');
+			$this->assertCount(50, $cache->children($t, 'big', 'data/alice/files', $many, $empty));
+			$this->assertSame(4, $this->reads, 'and her files');
+			$this->assertCount(4000, $cache->children($t, 'big', 'data/alice/files/g7', $many, $empty));
+			$this->assertSame(5, $this->reads, 'one group fits');
+			$this->assertSame([['name' => 'f.txt', 'type' => 'file', 'size' => 1, 'mtime' => 7, 'files' => 1]],
+				$cache->children($t, 'big', 'data/alice/files/g7/d7', $many, $empty));
+			$this->assertCount(50, $cache->children($t, 'big', 'data/alice/files', $many, $empty));
+			$this->assertSame(5, $this->reads);
+
+			$this->assertSame([], $cache->children($t, 'big', 'data/carol/files', $many, $empty));
+			$this->assertSame([], $cache->children($t, 'big', 'data/carol/files', $many, $empty));
+			$this->assertSame(6, $this->reads, 'an empty folder is kept as well');
 		} finally {
 			ini_set('memory_limit', (string)$old);
 		}
-		$this->assertSame([sha1('1/big') . '.gz.big'], array_keys($this->files), 'only the marker, no listing');
-		$this->assertSame(3, $this->reads, 'one attempt to build, then each folder from the file list');
+		$base = sha1('1/big');
+		$names = array_keys($this->files);
+		sort($names);
+		$expected = [$base . '-' . sha1('data') . '.gz.big', $base . '-' . sha1('data/alice') . '.gz.big',
+			$base . '-' . sha1('data/alice/files') . '.gz.big', $base . '-' . sha1('data/alice/files/g7') . '.gz',
+			$base . '-' . sha1('data/bob') . '.gz', $base . '-' . sha1('data/carol/files') . '.gz', $base . '.gz.big'];
+		sort($expected);
+		$this->assertSame($expected, $names);
 	}
 
 	/** No app data (no room, no access): browsing works without the cache. */

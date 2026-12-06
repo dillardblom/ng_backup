@@ -41,8 +41,9 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
   listings of the last 5 restore points opened are kept in NG Backup's app data (left out of
   backups) instead of reading the restore point's file list from the location for every folder.
   A restore point with so many folders and files that its listings do not fit in a third of PHP's
-  memory limit (with 512 MB, about 140,000 files in separate folders) is browsed as before,
-  without the cache.
+  memory limit (with 512 MB, about 140,000 files in separate folders) is kept in parts: the file
+  list is read once for each large folder that is opened, and the folders below one that fits
+  come from the cache.
 - The folders and files of a restore point are shown in a table without lines, with size, number
   of files and modification time.
 - The restore modes in the web interface are named as in `occ backup:restore`: New folder, Merge
