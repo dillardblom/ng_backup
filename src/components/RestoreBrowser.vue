@@ -159,22 +159,32 @@ const saveNote = () => {
 }
 const savePinned = (pinned) => mark((targetId, id) => api.setSnapshotPinned(targetId, id, pinned), (s) => { s.pinned = pinned })
 
+// Only the answer to the last folder opened counts: an earlier one can arrive later.
+let request = 0
+
 async function open(p) {
 	if (!snapshot.value) {
 		return
 	}
+	const mine = ++request
 	path.value = p
 	here.value = null
 	loading.value = true
 	error.value = ''
 	try {
 		const listing = await api.browse(target.value.id, snapshot.value.id, p)
-		items.value = listing.items
-		here.value = listing.restore
+		if (mine === request) {
+			items.value = listing.items
+			here.value = listing.restore
+		}
 	} catch (e) {
-		error.value = e.message
+		if (mine === request) {
+			error.value = e.message
+		}
 	} finally {
-		loading.value = false
+		if (mine === request) {
+			loading.value = false
+		}
 	}
 }
 

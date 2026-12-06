@@ -145,6 +145,10 @@ occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest -w configkey=flag
 occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest --force >/dev/null || fail "backup:restore:db of an app's settings"
 [ "$(occ config:app:get ngbtest other)" = kept ] || fail "the app's settings were not put back"
 occ config:app:get ngbtest new >/dev/null 2>&1 && fail "a setting added after the backup is still there"
+occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest -w appid=other --force >/dev/null 2>&1 && fail "the same column twice in --where was accepted"
+occ config:app:set ngbtest flag --value=later >/dev/null
+occ backup:restore:db ci "$SNAP" -t appconfig -w appid=NGBTEST --force | grep "0 rows removed, 0 rows" >/dev/null || fail "--where matched a value in other letter case"
+[ "$(occ config:app:get ngbtest flag)" = later ] || fail "--where in other letter case changed a row"
 occ backup:restore:db ci "$SNAP" -t appconfig --force >/dev/null || fail "backup:restore:db of a whole table"
 occ backup:list ci | grep " second " >/dev/null || fail "NG Backup's own settings did not survive restoring oc_appconfig"
 occ status --output=json | grep '"maintenance":false' >/dev/null || fail "maintenance mode is still on after backup:restore:db"

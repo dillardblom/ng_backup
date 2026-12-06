@@ -96,7 +96,9 @@ final class RestoreService {
 				}
 			};
 			return $this->doRestoreUserFiles($target, $snapshotId, $logicalPath, $mode, $beat, $skipped, $by);
-		});
+		// Refreshed per file written; reading the file list of a large restore point first, or a run
+		// of files that cannot be read, can take longer than 10 minutes without one.
+		}, 7200);
 	}
 
 	/**

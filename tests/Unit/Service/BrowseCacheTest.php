@@ -103,6 +103,37 @@ class BrowseCacheTest extends TestCase {
 		$this->assertSame(2, $this->reads);
 	}
 
+	/** Too many folders for the memory limit: listed from the file list each time, as before the cache. */
+	public function testTooBigForTheMemoryLimitIsListedWithoutTheCache(): void {
+		$cache = $this->cache();
+		$many = function (): iterable {
+			$this->reads++;
+			for ($i = 0; $i < 200000; $i++) {
+				yield ['p' => "data/alice/files/d$i/f.txt", 's' => 1, 'm' => $i];
+			}
+			yield ['p' => 'data/bob/files/x.txt', 's' => 7, 'm' => 9];
+		};
+		$old = ini_set('memory_limit', (string)(memory_get_usage() + (40 << 20)));
+		try {
+			$this->assertSame([['name' => 'alice', 'type' => 'dir', 'size' => 200000, 'mtime' => null, 'files' => 200000],
+				['name' => 'bob', 'type' => 'dir', 'size' => 7, 'mtime' => null, 'files' => 1]],
+				$cache->children($this->target(1), 'big', 'data', $many, self::emptyDirs()));
+			$this->assertSame([['name' => 'x.txt', 'type' => 'file', 'size' => 7, 'mtime' => 9, 'files' => 1]],
+				$cache->children($this->target(1), 'big', 'data/bob/files', $many, self::emptyDirs()));
+		} finally {
+			ini_set('memory_limit', (string)$old);
+		}
+		$this->assertSame([sha1('1/big') . '.gz.big'], array_keys($this->files), 'only the marker, no listing');
+		$this->assertSame(3, $this->reads, 'one attempt to build, then each folder from the file list');
+	}
+
+	/** No app data (no room, no access): browsing works without the cache. */
+	public function testWithoutAppDataListsWithoutTheCache(): void {
+		$appData = $this->createMock(IAppData::class);
+		$appData->method('getFolder')->willThrowException(new \RuntimeException('no app data'));
+		$this->assertCount(3, (new BrowseCache($appData))->children($this->target(1), 'snap', 'data/alice/files', $this->entries(), self::emptyDirs()));
+	}
+
 	public function testKeepsTheLastFiveRestorePoints(): void {
 		$cache = $this->cache();
 		for ($i = 1; $i <= 7; $i++) {

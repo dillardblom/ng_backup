@@ -51,6 +51,16 @@ final class RestoreDbService {
 	 * @return array<string, int> rows written per table
 	 */
 	public function export(Target $target, string $snapshotId, array $names, array $where, string $dir): array {
+		// a cleanup must not repack what this reads
+		return $this->withSharedLock($target, fn (callable $refresh): array => $this->exportLocked($target, $snapshotId, $names, $where, $dir, LeaseService::throttled($refresh)));
+	}
+
+	/**
+	 * @param list<string> $names
+	 * @param array<string, string> $where
+	 * @return array<string, int>
+	 */
+	private function exportLocked(Target $target, string $snapshotId, array $names, array $where, string $dir, callable $beat): array {
 		$repo = $this->targets->repository($target);
 		$manifest = $this->manifest($repo, $snapshotId);
 		$tables = $names === [] ? $manifest['tables'] : $this->pick($manifest, $names);
@@ -75,7 +85,7 @@ final class RestoreDbService {
 				$header = false;
 				foreach (DbDumper::rows($repo, $info) as [$columns, $binary, $row]) {
 					if (!$header) {
-						fputcsv($fh, $columns, ',', '"', '');
+						self::writeCsv($fh, $columns, $path);
 						$header = true;
 					}
 					if (!DbDumper::matches($columns, $row, $where)) {
@@ -86,13 +96,13 @@ final class RestoreDbService {
 						$value = $row[$i];
 						$out[] = $value === null ? '' : (isset($binary[$col]) ? base64_encode((string)$value) : (string)$value);
 					}
-					if (fputcsv($fh, $out, ',', '"', '') === false) {
-						throw new \RuntimeException('Cannot write ' . $path);
+					self::writeCsv($fh, $out, $path);
+					if (++$n % 1000 === 0) {
+						$beat();
 					}
-					$n++;
 				}
 				if (!$header) {
-					fputcsv($fh, DbDumper::columns($repo, $info), ',', '"', '');
+					self::writeCsv($fh, DbDumper::columns($repo, $info), $path);
 				}
 				$written[$table] = $n;
 			} finally {
@@ -141,21 +151,48 @@ final class RestoreDbService {
 		$this->checkWhere($repo, $tables, $where);
 		$keep = [$prefix . 'appconfig' => ['appid', Application::APP_ID]];
 
-		try {
-			return $this->leases->with(PruneService::lockKey($target), LeaseService::SHARED, 7200, function (callable $refresh) use ($dumper, $repo, $tables, $where, $keep, $notice): array {
-				$beat = LeaseService::throttled($refresh);
-				$wasInMaintenance = $this->config->getSystemValueBool('maintenance', false);
-				$this->config->setSystemValue('maintenance', true);
-				try {
-					$this->restoreFull->waitForOtherSessions($beat, $notice);
-					return $dumper->restoreRows($repo, $tables, $where, $keep, $beat);
-				} finally {
-					// one transaction: after an error nothing changed, so the instance can open again
-					if (!$wasInMaintenance) {
+		return $this->withSharedLock($target, function (callable $refresh) use ($dumper, $repo, $tables, $where, $keep, $notice): array {
+			$beat = LeaseService::throttled($refresh);
+			$wasInMaintenance = $this->config->getSystemValueBool('maintenance', false);
+			$this->config->setSystemValue('maintenance', true);
+			$report = null;
+			try {
+				$this->restoreFull->waitForOtherSessions($beat, $notice);
+				$report = $dumper->restoreRows($repo, $tables, $where, $keep, $beat);
+			} finally {
+				// one transaction: after an error nothing changed, so the instance can open again
+				if (!$wasInMaintenance) {
+					try {
 						$this->config->setSystemValue('maintenance', false);
+					} catch (\Throwable $e) {
+						if ($report !== null) {
+							throw new DatabaseAlreadyRestoredException('The rows were put back, but maintenance mode could not be switched off (' . $e->getMessage() . '): run occ maintenance:mode --off', 0, $e);
+						}
 					}
 				}
-			});
+			}
+			return $report;
+		});
+	}
+
+	/**
+	 * @param resource $fh
+	 * @param list<string> $fields
+	 */
+	private static function writeCsv($fh, array $fields, string $path): void {
+		if (fputcsv($fh, $fields, ',', '"', '') === false) {
+			throw new \RuntimeException('Cannot write ' . $path);
+		}
+	}
+
+	/**
+	 * @template T
+	 * @param callable(callable):T $fn
+	 * @return T
+	 */
+	private function withSharedLock(Target $target, callable $fn): mixed {
+		try {
+			return $this->leases->with(PruneService::lockKey($target), LeaseService::SHARED, 7200, $fn);
 		} catch (LockedException) {
 			throw new \RuntimeException('A cleanup of ' . $target->getName() . ' is in progress; try again later');
 		}

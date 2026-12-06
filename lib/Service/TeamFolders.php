@@ -46,12 +46,13 @@ final class TeamFolders {
 		try {
 			if ($this->db->tableExists('group_folders')) {
 				$qb = $this->db->getQueryBuilder();
-				$qb->select('mount_point', 'root_id', 'options')->from('group_folders')
+				// '*': the options column (separate storage) is missing in older versions of the app
+				$qb->select('*')->from('group_folders')
 					->where($qb->expr()->eq('folder_id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
 				$result = $qb->executeQuery();
 				$row = $result->fetch();
 				$result->closeCursor();
-				if (is_array($row) && $row['root_id'] !== null) {
+				if (is_array($row) && ($row['root_id'] ?? null) !== null) {
 					$options = json_decode((string)($row['options'] ?? ''), true);
 					$found = ['mountPoint' => (string)$row['mount_point'], 'rootId' => (int)$row['root_id'],
 						'separate' => is_array($options) && ($options['separate-storage'] ?? false) === true];

@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\NgBackup\Command;
 
+use OCA\NgBackup\Service\DatabaseAlreadyRestoredException;
 use OCA\NgBackup\Service\OtherDatabaseSessionsException;
 use OCA\NgBackup\Service\RestoreDbService;
 use OCA\NgBackup\Service\TargetService;
@@ -80,6 +81,10 @@ HELP);
 					$output->writeln('<error>--where takes column=value, such as configkey=enabled</error>');
 					return 1;
 				}
+				if (array_key_exists(trim($parts[0]), $where)) {
+					$output->writeln('<error>--where names ' . trim($parts[0]) . ' twice: a row has one value per column. For two values, run the command twice.</error>');
+					return 1;
+				}
 				$where[trim($parts[0])] = $parts[1];
 			}
 			$dir = $input->getOption('to-directory');
@@ -119,7 +124,8 @@ HELP);
 			$report = $this->restoreDb->restore($target, $snapshot, $tables, $where, static fn (string $message) => $output->writeln($message));
 		} catch (\Throwable $e) {
 			$output->writeln('<error>' . $e->getMessage() . '</error>');
-			if (!$e instanceof OtherDatabaseSessionsException && !str_contains($e->getMessage(), 'Nothing was changed')) {
+			if (!$e instanceof OtherDatabaseSessionsException && !$e instanceof DatabaseAlreadyRestoredException
+				&& !str_contains($e->getMessage(), 'Nothing was changed')) {
 				// one transaction, rolled back
 				$output->writeln('The database was not changed.');
 			}

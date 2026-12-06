@@ -344,6 +344,8 @@ $pg = $c['dbtype'] === 'pgsql';
 [$host, $port] = array_pad(explode(':', $c['dbhost'], 2), 2, null);
 $p = new PDO(($pg ? 'pgsql' : 'mysql') . ":host=$host;dbname={$c['dbname']}" . ($port ? ";port=$port" : ''),
 	$c['dbuser'], $c['dbpassword'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$p->query('SELECT 1')->fetchAll();
+touch('/tmp/frt-busy-ready'); // connected: the restore can see this session
 $until = microtime(true) + 600;
 while (microtime(true) < $until && !file_exists('/tmp/frt-busy-stop')) {
 	if ($argv[1] === 'maintenance' && !file_exists('/tmp/frt-busy-seen') && !empty($cfg()['maintenance'])) {
@@ -354,7 +356,13 @@ while (microtime(true) < $until && !file_exists('/tmp/frt-busy-stop')) {
 }
 touch('/tmp/frt-busy-done');
 PHP
-	docker exec -d -u www-data ngb-frt-restore php /tmp/frt-busy.php always
+	busy_start() { # mode: start the busy session and wait until it is connected
+		docker exec ngb-frt-restore rm -f /tmp/frt-busy-ready
+		docker exec -d -u www-data ngb-frt-restore php /tmp/frt-busy.php "$1"
+		for i in $(seq 1 40); do docker exec ngb-frt-restore test -f /tmp/frt-busy-ready && return 0; sleep 0.5; done
+		fail "the busy session did not connect to the database"
+	}
+	busy_start always
 	run_on ngb-frt-restore config:app:set ng_backup restore_full_wait_seconds --value=3 --type=integer >/dev/null
 	set +e
 	OUT=$(run_on ngb-frt-restore backup:restore:full offsite "$SNAP" --no-interaction 2>&1); CODE=$?
@@ -371,7 +379,7 @@ PHP
 	docker exec ngb-frt-restore rm -f /tmp/frt-busy-stop /tmp/frt-busy-done
 	run_on ngb-frt-restore config:app:delete ng_backup restore_full_wait_seconds >/dev/null
 	# Busy until 8 s after the restore switched maintenance mode on: the restore waits, then runs
-	docker exec -d -u www-data ngb-frt-restore php /tmp/frt-busy.php maintenance
+	busy_start maintenance
 	WAIT_FOR_SESSION=1
 fi
 sftp_logins() { docker logs ngb-frt-sftp 2>&1 | grep -c "Accepted password" || true; }

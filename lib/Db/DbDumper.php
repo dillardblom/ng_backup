@@ -306,24 +306,15 @@ final class DbDumper {
 	 * @return array<string, array{deleted: int, inserted: int}>
 	 */
 	public function restoreRows(Repository $repo, array $tables, array $where = [], array $keep = [], ?callable $heartbeat = null): array {
-		$q = fn (string $i): string => $this->db->quoteIdentifier($i);
 		$report = [];
 		$this->db->beginTransaction();
 		$foreignKeys = [];
 		try {
 			$foreignKeys = $this->suspendForeignKeys();
 			foreach ($tables as $table => $info) {
-				$conditions = [];
-				$params = [];
-				foreach ($where as $col => $value) {
-					$conditions[] = $q($col) . ' = ?';
-					$params[] = $value;
-				}
-				if (isset($keep[$table])) {
-					$conditions[] = '(' . $q($keep[$table][0]) . ' IS NULL OR ' . $q($keep[$table][0]) . ' <> ?)';
-					$params[] = $keep[$table][1];
-				}
-				$deleted = $this->db->executeStatement('DELETE FROM ' . $q($table) . ($conditions === [] ? '' : ' WHERE ' . implode(' AND ', $conditions)), $params);
+				$deleted = $where === []
+					? $this->deleteAllBut($table, $keep[$table] ?? null)
+					: $this->deleteMatching($table, $where, $keep[$table] ?? null);
 				$inserted = 0;
 				$batch = [];
 				$columns = [];
@@ -344,7 +335,7 @@ final class DbDumper {
 				if ($batch !== []) {
 					$inserted += $this->insertBatch($table, $columns, $batch, $binary);
 				}
-				$report[$table] = ['deleted' => (int)$deleted, 'inserted' => $inserted];
+				$report[$table] = ['deleted' => $deleted, 'inserted' => $inserted];
 			}
 			$this->restoreSequences([], [], array_keys($tables));
 			$this->resumeForeignKeys($foreignKeys);
@@ -357,6 +348,51 @@ final class DbDumper {
 			throw $e;
 		}
 		return $report;
+	}
+
+	/** @param array{0: string, 1: string}|null $keep */
+	private function deleteAllBut(string $table, ?array $keep): int {
+		$q = fn (string $i): string => $this->db->quoteIdentifier($i);
+		if ($keep === null) {
+			return $this->db->executeStatement('DELETE FROM ' . $q($table));
+		}
+		return $this->db->executeStatement('DELETE FROM ' . $q($table) . ' WHERE ' . $q($keep[0]) . ' IS NULL OR ' . $q($keep[0]) . ' <> ?', [$keep[1]]);
+	}
+
+	/**
+	 * Delete the rows that match $where exactly, by the same rule as matches() (the rows put back
+	 * after it). SQL's = is looser on MySQL (case, trailing spaces, accents) and SQLite (01 = 1),
+	 * so the rows it finds are checked here once more, and deleted by their primary key.
+	 *
+	 * @param array<string, string> $where
+	 * @param array{0: string, 1: string}|null $keep
+	 */
+	private function deleteMatching(string $table, array $where, ?array $keep): int {
+		$q = fn (string $i): string => $this->db->quoteIdentifier($i);
+		$pk = $this->db->createSchemaManager()->introspectTable($table)->getPrimaryKey()?->getColumns() ?? [];
+		if ($pk === []) {
+			throw new \RuntimeException("$table has no primary key: --where cannot be used on it");
+		}
+		$columns = array_values(array_unique(array_merge($pk, array_keys($where), $keep === null ? [] : [$keep[0]])));
+		$conditions = [];
+		$params = [];
+		foreach ($where as $col => $value) {
+			$conditions[] = $q($col) . ' = ?';
+			$params[] = $value;
+		}
+		$rows = $this->db->fetchAllNumeric('SELECT ' . implode(', ', array_map($q, $columns)) . ' FROM ' . $q($table)
+			. ' WHERE ' . implode(' AND ', $conditions), $params);
+		$delete = 'DELETE FROM ' . $q($table) . ' WHERE ' . implode(' AND ', array_map(fn (string $c): string => $q($c) . ' = ?', $pk));
+		$at = array_flip($columns);
+		$deleted = 0;
+		foreach ($rows as $row) {
+			$row = array_values(array_map(fn (mixed $v): mixed => is_resource($v) ? stream_get_contents($v) : $v, $row));
+			if (!self::matches($columns, $row, $where, $keep)) {
+				continue;
+			}
+			$deleted += (int)$this->db->executeStatement($delete, array_map(fn (string $c): mixed => $row[$at[$c]], $pk));
+		}
+		return $deleted;
 	}
 
 	/**

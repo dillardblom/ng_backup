@@ -26,6 +26,8 @@ final class BrowseCache {
 	public const FOLDER = 'browse';
 	private const KEEP = 5;
 	private const HEADER = "ngb-browse 1\n";
+	/** Marker next to a listing's name: too big to build within the memory limit (see children()). */
+	private const TOO_BIG = '.big';
 
 	public function __construct(
 		private IAppData $appData,
@@ -39,15 +41,80 @@ final class BrowseCache {
 	 */
 	public function children(Target $target, string $snapshotId, string $dir, callable $entries, callable $emptyDirs): array {
 		$name = sha1($target->getId() . '/' . $snapshotId) . '.gz';
-		$folder = $this->folder();
-		$found = null;
-		if ($folder->fileExists($name)) {
-			$found = $this->lookup($folder, $name, $dir);
+		try {
+			$folder = $this->folder();
+			if ($folder->fileExists($name . self::TOO_BIG)) {
+				return self::scan($dir, $entries, $emptyDirs);
+			}
+			$found = $folder->fileExists($name) ? $this->lookup($folder, $name, $dir) : null;
+		} catch (\Throwable) {
+			$folder = null; // no app data: browsing works, only without the cache
+			$found = null;
 		}
-		if ($found === null) {
-			$found = $this->build($folder, $name, $dir, $entries, $emptyDirs);
+		if ($found !== null) {
+			return $found;
 		}
-		return $found;
+		try {
+			return $this->build($folder, $name, $dir, $entries, $emptyDirs, self::budget());
+		} catch (\OverflowException) {
+			// Too many folders and files to hold within the memory limit: read the file list again for
+			// every folder, as before this cache, and remember that for this restore point.
+			try {
+				$folder?->newFile($name . self::TOO_BIG, '');
+			} catch (\Throwable) {
+			}
+			return self::scan($dir, $entries, $emptyDirs);
+		}
+	}
+
+	/** Bytes the listings of one restore point may take while they are built: a third of what is left. */
+	private static function budget(): int {
+		$raw = strtolower(trim((string)ini_get('memory_limit')));
+		if ($raw === '' || $raw === '-1') {
+			return 512 << 20;
+		}
+		$limit = (int)$raw * match (substr($raw, -1)) {
+			'g' => 1 << 30,
+			'm' => 1 << 20,
+			'k' => 1 << 10,
+			default => 1,
+		};
+		return max(16 << 20, intdiv($limit - memory_get_usage(), 3));
+	}
+
+	/**
+	 * The children of $dir, read from the whole file list without keeping more than them.
+	 *
+	 * @param callable(): iterable<array{p:string, s:int, m:int, ...}> $entries
+	 * @param callable(): iterable<array{0:string, 1:int}> $emptyDirs
+	 * @return list<array{name:string, type:string, size:int, mtime:int|null, files:int}>
+	 */
+	private static function scan(string $dir, callable $entries, callable $emptyDirs): array {
+		$prefix = $dir === '' ? '' : $dir . '/';
+		$children = [];
+		foreach ($entries() as $e) {
+			if ($prefix !== '' && !str_starts_with($e['p'], $prefix)) {
+				continue;
+			}
+			$rest = substr($e['p'], strlen($prefix));
+			$slash = strpos($rest, '/');
+			$name = $slash === false ? $rest : substr($rest, 0, $slash);
+			$c = $children[$name] ?? ['name' => $name, 'type' => $slash === false ? 'file' : 'dir', 'size' => 0, 'mtime' => null, 'files' => 0];
+			$c['size'] += $e['s'];
+			$c['files']++;
+			if ($slash === false) {
+				$c['mtime'] = $e['m'];
+			}
+			$children[$name] = $c;
+		}
+		foreach ($emptyDirs() as [$path]) {
+			if ($prefix === '' || str_starts_with($path, $prefix)) {
+				$name = explode('/', substr($path, strlen($prefix)), 2)[0];
+				$children[$name] ??= ['name' => $name, 'type' => 'dir', 'size' => 0, 'mtime' => null, 'files' => 0];
+			}
+		}
+		ksort($children, SORT_STRING);
+		return array_values($children);
 	}
 
 	private function folder(): ISimpleFolder {
@@ -102,10 +169,16 @@ final class BrowseCache {
 	 * @param callable(): iterable<array{0:string, 1:int}> $emptyDirs
 	 * @return list<array{name:string, type:string, size:int, mtime:int|null, files:int}>
 	 */
-	private function build(ISimpleFolder $folder, string $name, string $dir, callable $entries, callable $emptyDirs): array {
+	private function build(?ISimpleFolder $folder, string $name, string $dir, callable $entries, callable $emptyDirs, int $budget): array {
 		/** @var array<array-key, array<array-key, array{0:string, 1:string, 2:int, 3:int|null, 4:int}>> $tree folder names that are numbers become int keys */
 		$tree = [];
+		$start = memory_get_usage();
+		$n = 0;
 		foreach ($entries() as $e) {
+			if (++$n % 4096 === 0 && memory_get_usage() - $start > $budget) {
+				unset($tree);
+				throw new \OverflowException('Too many files to list within the memory limit');
+			}
 			$parts = explode('/', $e['p']);
 			$last = count($parts) - 1;
 			$parent = '';
@@ -140,6 +213,9 @@ final class BrowseCache {
 			}
 		}
 		unset($tree);
+		if ($folder === null) {
+			return $result;
+		}
 		try {
 			$gz = (string)gzencode($out, 6);
 			if ($folder->fileExists($name)) {
