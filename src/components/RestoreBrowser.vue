@@ -207,7 +207,7 @@ async function restore() {
 
 <style scoped>
 .ngb-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-.ngb-row :deep(.ngb-snapshot) { min-width: min(360px, 100%); }
+.ngb-row :deep(.v-select.ngb-snapshot) { min-width: min(360px, 100%); }
 .ngb-marks { align-items: flex-end; }
 .ngb-note { max-width: 360px; }
 .ngb-crumbs { display: flex; align-items: center; flex-wrap: wrap; }

@@ -11,7 +11,7 @@ Each heading starts with that `<version>`, once: the app store shows a release t
 whose heading starts with its `x.y.z` and ignores anything after it, so `## [1.0.0-rc.6]` would be
 shown under 1.0.0. The git tag of a release candidate goes after the date.
 
-## [1.2.0] - Unreleased
+## [1.2.0] - 2026-12-07
 
 ### Added
 - Restore deleted files and older versions of a user, in the web interface and with
