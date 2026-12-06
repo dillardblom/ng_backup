@@ -48,6 +48,8 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
   of files and modification time.
 - The restore modes in the web interface are named as in `occ backup:restore`: New folder, Merge
   (other files stay) and Replace (files that are not in the backup go to the trash).
+- Each restore into a new folder gets a folder of its own: a second one in the same minute goes into
+  "Restored <date> 2" instead of writing into the first.
 - The Test button of a location shows a spinner and cannot be clicked again while the test runs;
   with the host key check it takes 5 seconds or more. "Connect and add" and "Connect and save"
   show one too.

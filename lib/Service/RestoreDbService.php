@@ -34,7 +34,8 @@ final class RestoreDbService {
 	/** @return array<string, int> the tables in the restore point's database dump, with their number of rows */
 	public function tables(Target $target, string $snapshotId): array {
 		$tables = [];
-		foreach ($this->manifest($this->targets->repository($target), $snapshotId)['tables'] as $name => $info) {
+		$manifest = $this->withSharedLock($target, fn (): array => $this->manifest($this->targets->repository($target), $snapshotId));
+		foreach ($manifest['tables'] as $name => $info) {
 			$tables[$name] = $info['rows'] ?? 0;
 		}
 		ksort($tables);

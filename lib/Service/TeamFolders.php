@@ -82,7 +82,7 @@ final class TeamFolders {
 		foreach ($this->mounts->getMountsForRootId($folder['rootId']) as $mount) {
 			$uids[$mount->getUser()->getUID()] = true;
 		}
-		$uids = array_keys($uids);
+		$uids = array_map('strval', array_keys($uids)); // a user id like "1001" is an integer key
 		usort($uids, static fn (string $a, string $b): int => ($b === $preferUid) <=> ($a === $preferUid));
 		foreach ($uids as $uid) {
 			try {

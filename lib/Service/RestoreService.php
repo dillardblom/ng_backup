@@ -229,7 +229,7 @@ final class RestoreService {
 		// Where to write. new-folder mirrors the path under "Restored <date>" in the user's root.
 		$parentRel = $single ? (dirname($rel) === '.' ? '' : dirname($rel)) : $rel;
 		if ($mode === self::MODE_NEW_FOLDER) {
-			$parentRel = trim('Restored ' . date('Y-m-d H.i') . '/' . $parentRel, '/');
+			$parentRel = trim(self::freshName($userFolder, 'Restored ' . date('Y-m-d H.i')) . '/' . $parentRel, '/');
 		} elseif ($mode !== self::MODE_MERGE && $mode !== self::MODE_REPLACE) {
 			throw new \InvalidArgumentException("Unknown mode $mode");
 		}
@@ -342,12 +342,7 @@ final class RestoreService {
 		}
 		/** @psalm-suppress MissingDependency IRootFolder extends a private interface; the same as for $this->root elsewhere */
 		$userFolder = $this->root->getUserFolder($uid);
-		// A folder of its own for each restore: another restore point can have other content for the same name.
-		$name = $base = 'Restored ' . date('Y-m-d H.i') . ($kind === 'trash' ? ' (deleted files)' : ' (versions)');
-		for ($n = 2; $userFolder->nodeExists($name); $n++) {
-			$name = $base . ' ' . $n;
-		}
-		$dest = $userFolder->newFolder($name);
+		$dest = $userFolder->newFolder(self::freshName($userFolder, 'Restored ' . date('Y-m-d H.i') . ($kind === 'trash' ? ' (deleted files)' : ' (versions)')));
 		// Encrypted by server-side encryption: refused per file (restore those raw with occ backup:restore -d)
 		$this->sseContext = true;
 		$this->cleaned = [];
@@ -374,6 +369,15 @@ final class RestoreService {
 			}
 		}
 		return ['restored' => $restored, 'trashed' => 0, 'target' => $uid . ':' . $userFolder->getRelativePath($dest->getPath())];
+	}
+
+	/** A folder of its own for each restore: another restore point can have other content for the same name. */
+	private static function freshName(Folder $in, string $base): string {
+		$name = $base;
+		for ($n = 2; $in->nodeExists($name); $n++) {
+			$name = $base . ' ' . $n;
+		}
+		return $name;
 	}
 
 	/** "Folder.d1700000000/sub/a.txt" → "Folder (deleted <date>)/sub/a.txt": the first part carries the time it was deleted. */

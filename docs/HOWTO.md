@@ -170,8 +170,9 @@ occ backup:run offsite -l before-db-repair
 ```
 
 Is a backup to this location already running? Let it finish first, and then run the command: it
-would otherwise continue that backup, whose copy of the database can be hours old. Note the id of
-the new restore point (`occ backup:list offsite`).
+would otherwise continue that backup, whose copy of the database can be hours old. Check that the
+newest restore point in `occ backup:list offsite` has your label, and note its id. Another label
+there means that a scheduled backup was continued after all: run the command again.
 
 **2. Choose the restore point** from before the problem (the date and time are in the list):
 

@@ -109,6 +109,8 @@ dav GET 'Team NGB/extra.txt' >/dev/null 2>&1 && fail "replace left a file that i
 occ backup:restore ci "$SNAP" "$GF_ROOT/plan.txt" >/dev/null || fail "restore of a Team folder file into a new folder"
 [ "$(dav GET "Team NGB/$($X sh -c "cd '$DATA/__groupfolders/$GF' && ls -d files/Restored* Restored* 2>/dev/null | head -1 | sed 's#^files/##'")/plan.txt")" = "team one" ] \
 	|| fail "the Team folder file is not in a Restored folder inside the Team folder"
+occ backup:restore ci "$SNAP" "$GF_ROOT/plan.txt" >/dev/null || fail "second restore of a Team folder file into a new folder"
+[ "$($X sh -c "find '$DATA/__groupfolders/$GF' -maxdepth 2 -type d -name 'Restored *' | wc -l")" = 2 ] || fail "a second restore did not get a new folder of its own"
 ok "Team folder: restored in place (replace) and into a new folder, through a member"
 $X sh -c "ls $DATA/appdata_*/ng_backup/browse/*.gz" >/dev/null || fail "browsing did not keep its folder listings"
 ok "browsing keeps its folder listings"
