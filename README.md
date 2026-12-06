@@ -7,7 +7,7 @@ installations and hosted Nextcloud. (Choosing SMB as a storage backend is the on
 see "Storage backend experiences" below — that requirement comes from files_external, not from
 ng_backup, and applies to any Nextcloud app that writes to an SMB share.)
 
-**Status: 1.1.1, stable.** Disaster recovery has been tested on real installations (see "Tested
+**Status: 1.2.0, stable.** Disaster recovery has been tested on real installations (see "Tested
 disaster recoveries" below). See "Known limitations" below, `PLAN.md` for the design and
 `docs/HOWTO.md` for a step-by-step guide from setup to a tested restore. Server lost? See
 `docs/DISASTER-RECOVERY.md`.
@@ -184,6 +184,10 @@ server's host keys.
   ("Restored <date>"), merged into the original place, or replacing it. With server-side
   encryption (master key, the default) the files come back readable from 1.1.1 on; see Known
   limitations for per-user keys.
+- **Deleted files and older versions** of a user: in the web interface or `occ backup:restore`, into
+  a new folder in the user's files.
+- **Team folders**: their files, in the web interface or `occ backup:restore`, in the same three
+  modes. Their deleted files and versions are on the roadmap.
 - **Raw restore** of any path (for example `config/`) to a local directory: `occ backup:restore ... --to-directory=DIR`.
 - **Whole server** (disaster recovery onto a fresh installation): `occ backup:restore:full`, see
   [docs/DISASTER-RECOVERY.md](docs/DISASTER-RECOVERY.md). It runs in maintenance mode, so that
@@ -304,18 +308,8 @@ What is planned, without dates. Ideas and votes are welcome in the
 [issues](https://github.com/dillardblom/ng_backup/issues); if something you need is listed here,
 a 👍 on its issue helps decide what comes first.
 
-**1.2.0**
-- A full restore makes sure nothing else writes to the database while it puts the tables back.
-- Restore in the web interface: faster browsing through a restore point, a cleaner table, and
-  fixes for restoring the files of one user (including deleted files and versions) and of
-  Team folders ([#32](https://github.com/dillardblom/ng_backup/issues/32)).
-- Faster backups over a long line: several uploads at the same time, with a setting
-  (2 by default) to suit the server and the size of the backup.
-- Only the database from a restore point, with `occ` (no web interface): export one or more
-  tables to a local directory to look something up, or put chosen tables back into the running
-  instance in maintenance mode. For example the app settings after an update that went wrong.
-
 **1.3.0**
+- Restoring the deleted files and older versions of a Team folder.
 - Faster SMB locations: larger blocks, and reading ahead during a restore.
 - A support button in the app: NG Backup stays open source and free to use; support is optional,
   through Nextcloud enterprise support or directly from Ensembia.
@@ -344,9 +338,10 @@ On the backlog; know them before you rely on NG Backup:
   External storage app are not in the data directory and are **not included**, without a warning.
   Back them up separately. On the roadmap: reading files through Nextcloud's storage layer, which
   covers both, with external mounts optional per mount (`PLAN.md` section 3.4).
-- **Very large instances** (well over 1 TB, millions of files): the blob index, cleanup, browsing a
-  snapshot in the web interface and per-user export manifests are held in memory. Expect high
-  memory use there; reports from such instances are very welcome.
+- **Very large instances** (well over 1 TB, millions of files): the blob index, cleanup and
+  per-user export manifests are held in memory. Expect high memory use there; reports from such
+  instances are very welcome. Browsing a very large restore point in the web interface reads
+  the whole file list again for each large folder that is opened for the first time.
 - **One location, one server.** Never let two Nextcloud servers write to the same location (for
   example a disaster recovery test server pointed at the production location): they can break each
   other's catalog, and the location is then refused as possibly tampered with. Test a disaster
