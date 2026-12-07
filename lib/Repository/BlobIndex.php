@@ -349,9 +349,12 @@ final class BlobIndex {
 		$this->backend->delete('index/' . $packId);
 		$this->cacheRemove([$packId]);
 		unset($this->loaded[$packId]);
-		$number = $this->packNumbers[$packId] ?? null;
+		if (!isset($this->packNumbers[$packId])) {
+			return;
+		}
+		$number = pack('V', $this->packNumbers[$packId]); // a cleanup does this for each pack it removes
 		foreach ($this->blobs as $id => $blob) {
-			if (self::unpack($blob)['pack'] === $number) {
+			if (substr($blob, 0, 4) === $number) {
 				unset($this->blobs[$id]);
 			}
 		}

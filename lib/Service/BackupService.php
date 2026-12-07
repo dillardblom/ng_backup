@@ -231,6 +231,7 @@ final class BackupService {
 				$deadline += microtime(true) - $opening;
 			}
 			$state = json_decode($run->getState(), true, 512, JSON_THROW_ON_ERROR);
+			$outOfMemory = $state['outOfMemory'] ?? 0;
 			unset($state['outOfMemory']); // counts steps in a row: saved only when this one completes
 
 			if ($run->getPhase() === 'db') {
@@ -277,6 +278,11 @@ final class BackupService {
 						// generation): the next step retries this commit on the fresh catalog. It opens
 						// the repository again, which reports a catalog that is really wrong.
 						$repo = null;
+						// The lock may be left by a step that ran out of memory right here: this step
+						// did nothing, so it does not end the count.
+						if ($outOfMemory > 0) {
+							$state['outOfMemory'] = $outOfMemory;
+						}
 					}
 				}
 				if ($state['files']['phase'] === 'done') {
