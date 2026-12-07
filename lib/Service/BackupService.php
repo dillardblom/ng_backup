@@ -271,7 +271,10 @@ final class BackupService {
 					// export or restore may have written the catalog since this step opened $repo.
 					try {
 						$this->leases->with(PruneService::catalogLockKey($target), LeaseService::EXCLUSIVE, 300,
-							fn () => $repo->reloadCatalog()->recordSnapshot((string)$state['files']['snapshot']));
+							function (callable $refresh, string $lease) use ($repo, $run, $loadedAt, $targetLease, $runLease, $state): void {
+								$this->inStep = ['run' => $run->getId(), 'loadedAt' => $loadedAt, 'leases' => [$lease, $targetLease, $runLease]];
+								$repo->reloadCatalog()->recordSnapshot((string)$state['files']['snapshot']);
+							});
 						$state['files']['phase'] = 'done';
 					} catch (LockedException|RepositoryException) {
 						// Another catalog write is in progress (or just raced us to the next
@@ -380,33 +383,43 @@ final class BackupService {
 		$this->inStep = null;
 		$limit = (string)ini_get('memory_limit');
 		@ini_set('memory_limit', (string)(memory_get_usage(true) + (64 << 20))); // room to record it
-		try {
+		// Each part on its own: whatever fails, the rest must still let the next cron run try again.
+		$attempt = function (\Closure $part) use ($id): void {
+			try {
+				$part();
+			} catch (\Throwable $e) {
+				$this->logger->error('NG Backup run ' . $id . ' ran out of memory, and recording that failed: ' . $e->getMessage(), ['exception' => $e]);
+			}
+		};
+		$attempt(function (): void {
 			while ($this->db->inTransaction()) {
 				$this->db->rollBack(); // the database dump, or a write to the index cache
 			}
-			$run = $this->runs->find($id);
-			$state = json_decode($run->getState(), true, 512, JSON_THROW_ON_ERROR);
-			$state['outOfMemory'] = ($state['outOfMemory'] ?? 0) + 1;
-			$run->setState(json_encode($state, JSON_THROW_ON_ERROR));
-			$failed = $state['outOfMemory'] >= self::OUT_OF_MEMORY_MAX;
-			if ($failed) {
-				$run->setStatus(Run::FAILED);
-				$run->setError("Out of memory, several times in a row: PHP may use $limit here (memory_limit). Raise memory_limit for the background jobs (cron), then start the backup again.");
-				$run->setFinishedAt(time());
-			}
-			$saved = $this->runs->updateIfUnchanged($run, $step['loadedAt']);
-			foreach ($step['leases'] as $lease) {
-				$this->leases->release($lease);
-			}
-			if ($this->onOutOfMemory !== null) {
-				($this->onOutOfMemory)();
-			}
-			if ($failed && $saved !== null) {
-				$this->logger->error('NG Backup run ' . $id . ' failed: ' . (string)$saved->getError());
-				$this->alerts->runFailed($saved, $this->targets->get((string)$saved->getTargetId())->getName());
-			}
-		} catch (\Throwable $e) {
-			$this->logger->error('NG Backup run ' . $id . ' ran out of memory, and that could not be recorded: ' . $e->getMessage(), ['exception' => $e]);
+		});
+		$attempt(fn () => $this->recordOutOfMemory($id, $step['loadedAt'], $limit));
+		foreach ($step['leases'] as $lease) {
+			$attempt(fn () => $this->leases->release($lease));
+		}
+		if ($this->onOutOfMemory !== null) {
+			$attempt($this->onOutOfMemory);
+		}
+	}
+
+	private function recordOutOfMemory(int $id, int $loadedAt, string $limit): void {
+		$run = $this->runs->find($id);
+		$state = json_decode($run->getState(), true, 512, JSON_THROW_ON_ERROR);
+		$state['outOfMemory'] = ($state['outOfMemory'] ?? 0) + 1;
+		$run->setState(json_encode($state, JSON_THROW_ON_ERROR));
+		$failed = $state['outOfMemory'] >= self::OUT_OF_MEMORY_MAX;
+		if ($failed) {
+			$run->setStatus(Run::FAILED);
+			$run->setError("Out of memory, several times in a row: PHP may use $limit here (memory_limit). Raise memory_limit for the background jobs (cron), then start the backup again.");
+			$run->setFinishedAt(time());
+		}
+		$saved = $this->runs->updateIfUnchanged($run, $loadedAt);
+		if ($failed && $saved !== null) {
+			$this->logger->error('NG Backup run ' . $id . ' failed: ' . (string)$saved->getError());
+			$this->alerts->runFailed($saved, $this->targets->get((string)$saved->getTargetId())->getName());
 		}
 	}
 

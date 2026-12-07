@@ -251,6 +251,7 @@ final class BlobIndex {
 			}
 		}
 		$toCache = [];
+		$cacheError = null;
 		foreach ($this->backend->getMany($fetch) as $path => $data) {
 			$packId = basename($path);
 			$entries = self::decode($this->cipher->decryptString($data, 'index:' . $packId));
@@ -259,12 +260,30 @@ final class BlobIndex {
 			$this->loaded[$packId] = true;
 			$toCache[$packId] = $entries;
 			if (count($toCache) >= self::CACHE_LOT) {
-				$this->cache?->putMany($this->repositoryId, $toCache);
+				$cacheError ??= $this->tryCache($toCache);
 				$toCache = [];
 			}
 		}
-		if ($toCache !== []) {
-			$this->cache?->putMany($this->repositoryId, $toCache);
+		$cacheError ??= $this->tryCache($toCache);
+		if ($cacheError !== null) {
+			throw $cacheError;
+		}
+	}
+
+	/**
+	 * For refresh(): an error is kept until all blobs are found, as the one that is needed may be in
+	 * a later pack.
+	 *
+	 * @param array<string, list<array{id:string, offset:int, length:int, raw:int, flags:int}>> $packs
+	 */
+	private function tryCache(array $packs): ?\Throwable {
+		try {
+			if ($packs !== []) {
+				$this->cache?->putMany($this->repositoryId, $packs);
+			}
+			return null;
+		} catch (\Throwable $e) {
+			return $e;
 		}
 	}
 

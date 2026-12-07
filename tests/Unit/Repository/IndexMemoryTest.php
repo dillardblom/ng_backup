@@ -100,6 +100,28 @@ class IndexMemoryTest extends TestCase {
 		}
 	}
 
+	/** A restore that looks for a blob another server's cleanup moved: the cache is not what it needs. */
+	public function testRefreshFindsAllNewPacksWhenTheCacheCannotBeWritten(): void {
+		$backend = new LocalBackend($this->tempDir());
+		$cipher = new StreamCipher(KeyRing::generate());
+		$cache = new ArrayIndexCache();
+		$index = new BlobIndex($backend, $cipher);
+		$index->setCache($cache, 'r');
+		$index->load();
+		$other = new BlobIndex($backend, $cipher);
+		for ($i = 0; $i < 300; $i++) {
+			$other->addPack(sprintf('pack%03d', $i), [['id' => "blob$i", 'offset' => 0, 'length' => 1, 'raw' => 1, 'flags' => 0]]);
+		}
+		$cache->readOnly = true;
+		try {
+			$index->refresh();
+			$this->fail('the cache error is not reported');
+		} catch (\RuntimeException) {
+		}
+		$this->assertSame(300, $index->count());
+		$this->assertSame('pack299', $index->get('blob299')[0]);
+	}
+
 	/** The last step of a backup: the catalog as another process left it, without a second index. */
 	public function testReloadCatalogSeesWhatAnotherProcessWrote(): void {
 		$backend = new LocalBackend($this->tempDir());
