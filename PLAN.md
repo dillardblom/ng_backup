@@ -596,6 +596,12 @@ in README "Known limitations":
      tegelijk starten de onderhoudsmodus voor elkaar uitzetten: de lock per locatie is gedeeld en houdt
      ze niet tegen. De kans is klein, want in onderhoudsmodus biedt `occ` de app-commando's niet aan,
      en elke restore is één transactie. Tabellen tonen en exporteren hoeven de lock niet.
+  8c. Meerdere bestanden en mappen tegelijk terugzetten (besluit 2026-12-07): op de Restore-pagina
+     selectievakjes in de geopende map, met "alles selecteren"; één modus en één run voor de hele
+     selectie. Nu kan het per keer één bestand of één hele map. De selectie geldt binnen één map en
+     vervalt bij het openen van een andere map. Bij het bouwen: bij "nieuwe map" alles in dezelfde nieuwe
+     map; de run meldt per onderdeel wat niet lukte; alleen onderdelen van dezelfde soort samen
+     (bestanden, prullenbak, versies, Team-map). Voorstel: ook `occ backup:restore` met meer paden.
   **Later (uit te werken, geen versie)**
   9. **Zelfbediening voor gebruikers** (eigen bestanden terugzetten vanuit de Files-app). Eisen (besluit
      2026-12-01): een instelling op de beheerpagina, standaard **uit**; een gebruiker kan alleen
