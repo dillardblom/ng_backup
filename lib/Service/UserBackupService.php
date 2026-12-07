@@ -45,9 +45,9 @@ final class UserBackupService {
 			}
 			// A short exclusive lock around the catalog write only: the shared lock above
 			// allows another concurrent backup (full or per-user) to be writing the catalog at
-			// the same time. The repository is reopened inside the lock, so the write builds on
+			// the same time. The catalog is read again inside the lock, so the write builds on
 			// the latest catalog generation instead of the one loaded before the lock was taken.
-			$this->withCatalogLock($target, fn () => $this->targets->repository($target)->recordUserExport($dest->manifestPath()));
+			$this->withCatalogLock($target, fn () => $repo->reloadCatalog()->recordUserExport($dest->manifestPath()));
 			return $dest->manifestPath();
 		});
 	}

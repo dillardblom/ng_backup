@@ -17,9 +17,23 @@ final class DbIndexCache implements IIndexCache {
 	) {
 	}
 
-	public function all(string $repositoryId): array {
+	public function packIds(string $repositoryId): array {
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('pack_id', 'entries')->from('ngb_index')->where($qb->expr()->eq('repository_id', $qb->createNamedParameter($repositoryId)));
+		$qb->select('pack_id')->from('ngb_index')->where($qb->expr()->eq('repository_id', $qb->createNamedParameter($repositoryId)));
+		$result = $qb->executeQuery();
+		$ids = [];
+		while (($id = $result->fetchOne()) !== false) {
+			$ids[] = (string)$id;
+		}
+		$result->closeCursor();
+		return $ids;
+	}
+
+	public function get(string $repositoryId, array $packIds): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('pack_id', 'entries')->from('ngb_index')
+			->where($qb->expr()->eq('repository_id', $qb->createNamedParameter($repositoryId)))
+			->andWhere($qb->expr()->in('pack_id', $qb->createNamedParameter($packIds, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR_ARRAY)));
 		$result = $qb->executeQuery();
 		$out = [];
 		while ($row = $result->fetch()) {
@@ -72,7 +86,7 @@ final class DbIndexCache implements IIndexCache {
 	}
 
 	/** All or nothing: when it fails, the cache stays as it was. */
-	public function replaceAll(string $repositoryId, array $packs): void {
+	public function replaceAll(string $repositoryId, iterable $packs): void {
 		$this->transaction(function () use ($repositoryId, $packs): void {
 			$qb = $this->db->getQueryBuilder();
 			$qb->delete('ngb_index')->where($qb->expr()->eq('repository_id', $qb->createNamedParameter($repositoryId)));
@@ -99,8 +113,8 @@ final class DbIndexCache implements IIndexCache {
 		}
 	}
 
-	/** @param array<string, list<array{id:string, offset:int, length:int, raw:int, flags:int}>> $packs */
-	private function insertAll(string $repositoryId, array $packs): void {
+	/** @param iterable<string, list<array{id:string, offset:int, length:int, raw:int, flags:int}>> $packs */
+	private function insertAll(string $repositoryId, iterable $packs): void {
 		foreach ($packs as $packId => $entries) {
 			$this->insert($repositoryId, $packId, $entries);
 		}

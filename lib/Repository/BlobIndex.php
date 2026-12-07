@@ -16,12 +16,21 @@ use OCA\NgBackup\Crypto\StreamCipher;
  * (index/<packId>), written right after the pack, so an interrupted run leaves a consistent
  * repository and the next run can reuse what was already uploaded.
  *
- * Phase 0 keeps the whole index in memory. For large repositories this becomes a table in the
- * Nextcloud database (a cache that can always be rebuilt from index/ and the pack headers).
+ * The whole index is in memory, in a compact form. Open a repository once per process where
+ * possible; for the latest catalog, Repository::reloadCatalog() is enough.
  */
 final class BlobIndex {
-	/** @var array<string, array{0:string, 1:int, 2:int, 3:int, 4:int}> id => [pack, offset, length, raw, flags] */
+	/**
+	 * Blob id => pack number, offset, length, raw size and flags in 32 bytes (see add()): an array
+	 * per blob takes about three times the memory.
+	 *
+	 * @var array<string, string>
+	 */
 	private array $blobs = [];
+	/** @var list<string> pack number => pack id */
+	private array $packIds = [];
+	/** @var array<string, int> pack id => pack number */
+	private array $packNumbers = [];
 	/** @var array<string, true> blobs added in this run but whose pack is not uploaded yet */
 	private array $pending = [];
 
@@ -29,7 +38,7 @@ final class BlobIndex {
 	/** @var list<\Closure():void>|null cache writes held back by holdCache(), or null when writing directly */
 	private ?array $heldCacheWrites = null;
 	private string $repositoryId = '';
-	/** Index files written to the cache per database transaction while loading. */
+	/** Index files read from the cache, or written to it in one transaction, at a time while loading. */
 	private const CACHE_LOT = 256;
 	/** @var int index files downloaded by the last load() (for tests and diagnostics) */
 	public int $downloaded = 0;
@@ -91,78 +100,108 @@ final class BlobIndex {
 	 * Load the index: one listing of index/, entries from the local cache where available,
 	 * and only the index files that are not cached yet are downloaded. Cached packs that no
 	 * longer exist on the backend are dropped from the cache.
+	 *
+	 * The entries are read a lot of packs at a time and never held all at once next to the index:
+	 * background jobs have 512 MB, for hundreds of thousands of blobs (#38).
 	 */
 	public function load(bool $verify = false, ?callable $progress = null): void {
-		$hadIndex = $this->blobs !== [];
-		$cached = $verify ? [] : ($this->cache?->all($this->repositoryId) ?? []);
-		$present = [];
+		$cached = array_fill_keys($this->cache?->packIds($this->repositoryId) ?? [], true);
 		$this->downloaded = 0;
-		$order = []; // pack ids in listing order: where a blob is in two packs, the last listed wins
-		$fetch = [];
-		$known = array_keys($this->loaded + $cached + ($verify ? ($this->cache?->all($this->repositoryId) ?? []) : []));
-		foreach ($this->listIndex($known) as $path) {
-			$packId = basename($path);
-			$present[$packId] = true;
-			$order[] = $packId;
-			if (!isset($cached[$packId])) {
-				$fetch[] = $path;
-			}
-		}
+		$paths = $this->listIndex(array_map('strval', array_keys($this->loaded + $cached)));
 		// only now: an empty listing that listIndex() refused leaves the index as it was
 		$this->blobs = [];
-		$this->loaded = $present;
+		$this->packIds = array_map('basename', $paths); // numbered in listing order, see add()
+		$this->packNumbers = array_flip($this->packIds);
+		$this->loaded = array_fill_keys($this->packIds, true);
+		$fetch = [];
+		foreach (array_chunk($paths, self::CACHE_LOT) as $lot) {
+			$ids = $verify ? [] : array_values(array_filter(array_map('basename', $lot), static fn (string $id): bool => isset($cached[$id])));
+			$rows = $ids === [] ? [] : ($this->cache?->get($this->repositoryId, $ids) ?? []);
+			foreach ($lot as $path) {
+				$packId = basename($path);
+				if (isset($rows[$packId])) {
+					$this->add($packId, $rows[$packId], true);
+				} else {
+					$fetch[] = $path;
+				}
+			}
+		}
+		unset($rows);
 		// The rest is downloaded several at a time where the location allows it: on a large
-		// repository these are tens of thousands of small files. getMany() keeps their order, so
-		// the cached packs listed before each one are added first.
-		$next = 0;
+		// repository these are tens of thousands of small files.
 		$total = count($fetch);
 		$toCache = []; // written to the cache a few hundred at a time, each lot in one transaction
+		$verified = []; // pack id => its index file as JSON, much smaller than decoded
 		foreach ($this->backend->getMany($fetch) as $path => $data) {
 			$packId = basename($path);
-			$entries = json_decode($this->cipher->decryptString($data, 'index:' . $packId), true, 512, JSON_THROW_ON_ERROR);
+			$json = $this->cipher->decryptString($data, 'index:' . $packId);
+			$entries = self::decode($json);
 			$this->downloaded++;
-			if ($this->cache !== null) {
+			if ($this->cache !== null && $verify) {
+				$verified[$packId] = $json;
+			} elseif ($this->cache !== null) {
 				$toCache[$packId] = $entries;
-				// a check writes the whole cache afresh at the end
-				if (!$verify && count($toCache) >= self::CACHE_LOT) {
+				if (count($toCache) >= self::CACHE_LOT) {
 					$this->cache->putMany($this->repositoryId, $toCache);
 					$toCache = [];
 				}
 			}
-			for (; $next < count($order) && $order[$next] !== $packId; $next++) {
-				$this->add($order[$next], $cached[$order[$next]] ?? []);
-			}
-			$this->add($packId, $entries);
-			$next++;
+			$this->add($packId, $entries, true);
 			if ($progress !== null) {
 				$progress($this->downloaded, $total);
 			}
 		}
-		for (; $next < count($order); $next++) {
-			$this->add($order[$next], $cached[$order[$next]] ?? []);
-		}
-		if ($verify && $this->cache !== null) {
+		if ($verify) {
 			// Refresh the cache from what was just verified, as the index files list it: a blob in
 			// two packs is in both rows, so that removing one of the packs leaves the other right.
 			// In one transaction: one row at a time took more than 6 minutes on a 1 TB repository
 			// (27,547 packs), long enough for the location to drop the connection.
-			$this->cache->replaceAll($this->repositoryId, $toCache);
+			$this->cache?->replaceAll($this->repositoryId, (static function () use ($verified): \Generator {
+				foreach ($verified as $packId => $json) {
+					yield $packId => self::decode($json);
+				}
+			})());
 			return;
 		}
 		if ($toCache !== []) {
 			$this->cache?->putMany($this->repositoryId, $toCache);
 		}
-		$stale = array_keys(array_diff_key($cached, $present));
+		$stale = array_map('strval', array_keys(array_diff_key($cached, $this->loaded)));
 		if ($stale !== []) {
 			$this->cache?->remove($this->repositoryId, $stale);
 		}
 	}
 
-	/** @param list<array{id:string, offset:int, length:int, raw:int, flags:int}> $entries */
-	private function add(string $packId, array $entries): void {
-		foreach ($entries as $e) {
-			$this->blobs[$e['id']] = [$packId, $e['offset'], $e['length'], $e['raw'], $e['flags']];
+	/** @return list<array{id:string, offset:int, length:int, raw:int, flags:int}> */
+	private static function decode(string $json): array {
+		/** @var list<array{id:string, offset:int, length:int, raw:int, flags:int}> authenticated: written by NG Backup */
+		return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+	}
+
+	/**
+	 * @param list<array{id:string, offset:int, length:int, raw:int, flags:int}> $entries
+	 * @param bool $inListingOrder a blob that is also in a pack listed later stays there, in
+	 *                             whatever order the packs are added; otherwise this pack takes it over
+	 */
+	private function add(string $packId, array $entries, bool $inListingOrder = false): void {
+		$number = $this->packNumbers[$packId] ?? null;
+		if ($number === null) {
+			$number = count($this->packIds);
+			$this->packIds[] = $packId;
+			$this->packNumbers[$packId] = $number;
 		}
+		foreach ($entries as $e) {
+			if ($inListingOrder && isset($this->blobs[$e['id']]) && self::unpack($this->blobs[$e['id']])['pack'] > $number) {
+				continue;
+			}
+			$this->blobs[$e['id']] = pack('VPPPV', $number, $e['offset'], $e['length'], $e['raw'], $e['flags']);
+		}
+	}
+
+	/** @return array{pack:int, offset:int, length:int, raw:int, flags:int} */
+	private static function unpack(string $blob): array {
+		/** @var array{pack:int, offset:int, length:int, raw:int, flags:int} */
+		return unpack('Vpack/Poffset/Plength/Praw/Vflags', $blob);
 	}
 
 	public function has(string $id): bool {
@@ -171,7 +210,8 @@ final class BlobIndex {
 
 	/** @return array{0:string, 1:int, 2:int, 3:int, 4:int} */
 	public function get(string $id): array {
-		return $this->blobs[$id] ?? throw new RepositoryException('Blob not in index: ' . $id);
+		$b = self::unpack($this->blobs[$id] ?? throw new RepositoryException('Blob not in index: ' . $id));
+		return [$this->packIds[$b['pack']], $b['offset'], $b['length'], $b['raw'], $b['flags']];
 	}
 
 	public function addPending(string $id): void {
@@ -193,10 +233,8 @@ final class BlobIndex {
 		$this->backend->put('index/' . $packId, $stream);
 		$this->cachePut($packId, $entries);
 		$this->loaded[$packId] = true;
-		foreach ($entries as $e) {
-			$this->blobs[$e['id']] = [$packId, $e['offset'], $e['length'], $e['raw'], $e['flags']];
-			unset($this->pending[$e['id']]);
-		}
+		$this->add($packId, $entries);
+		$this->dropPending(array_column($entries, 'id'));
 	}
 
 	/**
@@ -207,9 +245,7 @@ final class BlobIndex {
 	 */
 	public function refresh(): void {
 		$fetch = [];
-		$listed = 0;
-		foreach ($this->listIndex(array_keys($this->loaded)) as $path) {
-			$listed++;
+		foreach ($this->listIndex(array_map('strval', array_keys($this->loaded))) as $path) {
 			if (!isset($this->loaded[basename($path)])) {
 				$fetch[] = $path;
 			}
@@ -217,12 +253,15 @@ final class BlobIndex {
 		$toCache = [];
 		foreach ($this->backend->getMany($fetch) as $path => $data) {
 			$packId = basename($path);
-			/** @var list<array{id:string, offset:int, length:int, raw:int, flags:int}> $entries authenticated: written by NG Backup */
-			$entries = json_decode($this->cipher->decryptString($data, 'index:' . $packId), true, 512, JSON_THROW_ON_ERROR);
+			$entries = self::decode($this->cipher->decryptString($data, 'index:' . $packId));
 			$this->downloaded++;
 			$this->add($packId, $entries);
 			$this->loaded[$packId] = true;
 			$toCache[$packId] = $entries;
+			if (count($toCache) >= self::CACHE_LOT) {
+				$this->cache?->putMany($this->repositoryId, $toCache);
+				$toCache = [];
+			}
 		}
 		if ($toCache !== []) {
 			$this->cache?->putMany($this->repositoryId, $toCache);
@@ -266,13 +305,43 @@ final class BlobIndex {
 		return [];
 	}
 
-	/** @return array<string, list<array{id:string, offset:int, length:int}>> packId => blobs currently located in that pack */
-	public function packs(): array {
+	/**
+	 * What of each pack is in use, counting the blobs currently located in it.
+	 *
+	 * @param array<string, true> $used blob ids
+	 * @return array<string, array{total:int, unused:int, unusedBlobs:int}> packId => bytes in all, bytes and blobs not in $used
+	 */
+	public function usage(array $used): array {
 		$packs = [];
-		foreach ($this->blobs as $id => [$pack, $offset, $length]) {
-			$packs[$pack][] = ['id' => $id, 'offset' => $offset, 'length' => $length];
+		foreach ($this->blobs as $id => $blob) {
+			$b = self::unpack($blob);
+			$packId = $this->packIds[$b['pack']];
+			$packs[$packId] ??= ['total' => 0, 'unused' => 0, 'unusedBlobs' => 0];
+			$packs[$packId]['total'] += $b['length'];
+			if (!isset($used[$id])) {
+				$packs[$packId]['unused'] += $b['length'];
+				$packs[$packId]['unusedBlobs']++;
+			}
 		}
 		return $packs;
+	}
+
+	/**
+	 * The blobs in $used that are currently located in the given packs.
+	 *
+	 * @param array<string, mixed> $packIds packs as keys
+	 * @param array<string, true> $used blob ids
+	 * @return array<string, list<string>> packId => blob ids
+	 */
+	public function usedIn(array $packIds, array $used): array {
+		$found = [];
+		foreach ($packIds === [] ? [] : $this->blobs as $id => $blob) {
+			$packId = $this->packIds[self::unpack($blob)['pack']];
+			if (isset($packIds[$packId], $used[$id])) {
+				$found[$packId][] = $id;
+			}
+		}
+		return $found;
 	}
 
 	/** Forget a pack: delete its index file and cache row. Blobs that now live elsewhere are kept. */
@@ -280,8 +349,9 @@ final class BlobIndex {
 		$this->backend->delete('index/' . $packId);
 		$this->cacheRemove([$packId]);
 		unset($this->loaded[$packId]);
-		foreach ($this->blobs as $id => $loc) {
-			if ($loc[0] === $packId) {
+		$number = $this->packNumbers[$packId] ?? null;
+		foreach ($this->blobs as $id => $blob) {
+			if (self::unpack($blob)['pack'] === $number) {
 				unset($this->blobs[$id]);
 			}
 		}
@@ -290,8 +360,8 @@ final class BlobIndex {
 	/** Number of packs that hold blobs of the index. */
 	public function packCount(): int {
 		$packs = [];
-		foreach ($this->blobs as [$pack]) {
-			$packs[$pack] = true;
+		foreach ($this->blobs as $blob) {
+			$packs[self::unpack($blob)['pack']] = true;
 		}
 		return count($packs);
 	}
@@ -299,8 +369,8 @@ final class BlobIndex {
 	/** Bytes of all blobs in the index (encrypted size, i.e. what is stored in packs). */
 	public function storedBytes(): int {
 		$total = 0;
-		foreach ($this->blobs as [, , $length]) {
-			$total += $length;
+		foreach ($this->blobs as $blob) {
+			$total += self::unpack($blob)['length'];
 		}
 		return $total;
 	}

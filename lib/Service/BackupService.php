@@ -36,9 +36,15 @@ final class BackupService {
 	public const KIND_FULL = 'full';
 	/** Characters of a snapshot label (the column holds 255) */
 	public const LABEL_MAX = 100;
+	/** A run fails when this many steps in a row ran out of memory. */
+	private const OUT_OF_MEMORY_MAX = 3;
 
 	/** @var \WeakMap<Repository, string> the location settings each kept repository was opened with */
 	private \WeakMap $openedWith;
+	/** @var array{run:int, loadedAt:int, leases:list<string>}|null the step in progress, for afterFatalError() */
+	private ?array $inStep = null;
+	private bool $watching = false;
+	private ?\Closure $onOutOfMemory = null;
 
 	public function __construct(
 		private TargetService $targets,
@@ -205,6 +211,11 @@ final class BackupService {
 				return $run;
 			}
 			$loadedAt = $run->getUpdatedAt();
+			$this->inStep = ['run' => $run->getId(), 'loadedAt' => $loadedAt, 'leases' => [$targetLease, $runLease]];
+			if (!$this->watching) {
+				$this->watching = true;
+				register_shutdown_function($this->afterFatalError(...));
+			}
 			$target = $this->targets->get((string)$run->getTargetId());
 			// Reopen when another process took a step since ours (its packs are not in our copy of
 			// the index) or the location was edited (password, folder, size limit, uploads at once).
@@ -220,6 +231,7 @@ final class BackupService {
 				$deadline += microtime(true) - $opening;
 			}
 			$state = json_decode($run->getState(), true, 512, JSON_THROW_ON_ERROR);
+			unset($state['outOfMemory']); // counts steps in a row: saved only when this one completes
 
 			if ($run->getPhase() === 'db') {
 				if (!isset($state['dump'])) {
@@ -254,15 +266,17 @@ final class BackupService {
 					$run->setPhase('commit'); // all files read: writing and recording the snapshot
 				}
 				if ($state['files']['phase'] === 'commit') {
-					// Catalog write under the catalog lock, from a repository opened inside it: a per-user
+					// Catalog write under the catalog lock, on the catalog as read inside it: a per-user
 					// export or restore may have written the catalog since this step opened $repo.
 					try {
 						$this->leases->with(PruneService::catalogLockKey($target), LeaseService::EXCLUSIVE, 300,
-							fn () => $this->targets->repository($target)->recordSnapshot((string)$state['files']['snapshot']));
+							fn () => $repo->reloadCatalog()->recordSnapshot((string)$state['files']['snapshot']));
 						$state['files']['phase'] = 'done';
 					} catch (LockedException|RepositoryException) {
 						// Another catalog write is in progress (or just raced us to the next
-						// generation): the next step retries this commit on the fresh catalog.
+						// generation): the next step retries this commit on the fresh catalog. It opens
+						// the repository again, which reports a catalog that is really wrong.
+						$repo = null;
 					}
 				}
 				if ($state['files']['phase'] === 'done') {
@@ -270,7 +284,9 @@ final class BackupService {
 					// The snapshot is committed: what follows only reports on it and must not turn
 					// the run into a failure.
 					try {
-						$this->alerts->storedBytes($target, $repo->storedBytes());
+						if ($repo !== null) {
+							$this->alerts->storedBytes($target, $repo->storedBytes());
+						}
 						$stats = $state['files']['stats'];
 						$warnings = BackupRun::warnings($state['files']);
 						if (($stats['badNames'] ?? 0) > 0) {
@@ -328,8 +344,63 @@ final class BackupService {
 			}
 			return $run;
 		} finally {
+			$this->inStep = null;
 			$this->leases->release($targetLease);
 			$this->leases->release($runLease);
+		}
+	}
+
+	/** Called when a step ran out of memory and that is recorded, just before the process ends. */
+	public function onOutOfMemory(\Closure $callback): void {
+		$this->onOutOfMemory = $callback;
+	}
+
+	/**
+	 * PHP ends the process when memory_limit is reached: no exception, no finally. Without this the
+	 * run would stay "waiting for background jobs" for good, without an error (#38). A few times in
+	 * a row and the run fails with a message; before that the next step tries again, as other jobs
+	 * in the same cron run may have taken the memory.
+	 */
+	private function afterFatalError(): void {
+		$step = $this->inStep;
+		if ($step === null) {
+			return;
+		}
+		$error = error_get_last();
+		if ($error === null || !str_starts_with($error['message'], 'Allowed memory size of')) {
+			return;
+		}
+		$id = $step['run'];
+		$this->inStep = null;
+		$limit = (string)ini_get('memory_limit');
+		@ini_set('memory_limit', (string)(memory_get_usage(true) + (64 << 20))); // room to record it
+		try {
+			while ($this->db->inTransaction()) {
+				$this->db->rollBack(); // the database dump, or a write to the index cache
+			}
+			$run = $this->runs->find($id);
+			$state = json_decode($run->getState(), true, 512, JSON_THROW_ON_ERROR);
+			$state['outOfMemory'] = ($state['outOfMemory'] ?? 0) + 1;
+			$run->setState(json_encode($state, JSON_THROW_ON_ERROR));
+			$failed = $state['outOfMemory'] >= self::OUT_OF_MEMORY_MAX;
+			if ($failed) {
+				$run->setStatus(Run::FAILED);
+				$run->setError("Out of memory, several times in a row: PHP may use $limit here (memory_limit). Raise memory_limit for the background jobs (cron), then start the backup again.");
+				$run->setFinishedAt(time());
+			}
+			$saved = $this->runs->updateIfUnchanged($run, $step['loadedAt']);
+			foreach ($step['leases'] as $lease) {
+				$this->leases->release($lease);
+			}
+			if ($this->onOutOfMemory !== null) {
+				($this->onOutOfMemory)();
+			}
+			if ($failed && $saved !== null) {
+				$this->logger->error('NG Backup run ' . $id . ' failed: ' . (string)$saved->getError());
+				$this->alerts->runFailed($saved, $this->targets->get((string)$saved->getTargetId())->getName());
+			}
+		} catch (\Throwable $e) {
+			$this->logger->error('NG Backup run ' . $id . ' ran out of memory, and that could not be recorded: ' . $e->getMessage(), ['exception' => $e]);
 		}
 	}
 

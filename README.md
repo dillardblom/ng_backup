@@ -7,7 +7,7 @@ installations and hosted Nextcloud. (Choosing SMB as a storage backend is the on
 see "Storage backend experiences" below — that requirement comes from files_external, not from
 ng_backup, and applies to any Nextcloud app that writes to an SMB share.)
 
-**Status: 1.2.0, stable.** Disaster recovery has been tested on real installations (see "Tested
+**Status: 1.2.1, stable.** Disaster recovery has been tested on real installations (see "Tested
 disaster recoveries" below). See "Known limitations" below, `PLAN.md` for the design and
 `docs/HOWTO.md` for a step-by-step guide from setup to a tested restore. Server lost? See
 `docs/DISASTER-RECOVERY.md`.
@@ -338,9 +338,10 @@ On the backlog; know them before you rely on NG Backup:
   External storage app are not in the data directory and are **not included**, without a warning.
   Back them up separately. On the roadmap: reading files through Nextcloud's storage layer, which
   covers both, with external mounts optional per mount (`PLAN.md` section 3.4).
-- **Very large instances** (well over 1 TB, millions of files): the blob index, cleanup and
-  per-user export manifests are held in memory. Expect high memory use there; reports from such
-  instances are very welcome. Browsing a very large restore point in the web interface reads
+- **Very large instances** (well over 1 TB, millions of files): the blob index, the list of
+  blobs in use during a cleanup, and per-user export manifests are held in memory, so memory use
+  grows with the number of stored blocks (a backup with 400,000 blocks fits in 160 MB). Reports from
+  such instances are very welcome. Browsing a very large restore point in the web interface reads
   the whole file list again for each large folder that is opened for the first time.
 - **One location, one server.** Never let two Nextcloud servers write to the same location (for
   example a disaster recovery test server pointed at the production location): they can break each
