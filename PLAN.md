@@ -590,6 +590,12 @@ in README "Known limitations":
      naar v1.3.0").
   8a. Prullenbak en versies van een Team-map zelf terugzetten (`__groupfolders/<id>/trash|versions`,
      vervolg op punt 11d; besluit 2026-12-04: naar 1.3.0).
+  8b. Eén `backup:restore:db --tables` tegelijk: een exclusieve lock voor de hele installatie, genomen
+     vóór het lezen en aanzetten van de onderhoudsmodus en vrijgegeven na het uitzetten
+     (reviewbevinding PR #37; besluit 2026-12-07: naar 1.3.0). Nu kunnen twee restores die vrijwel
+     tegelijk starten de onderhoudsmodus voor elkaar uitzetten: de lock per locatie is gedeeld en houdt
+     ze niet tegen. De kans is klein, want in onderhoudsmodus biedt `occ` de app-commando's niet aan,
+     en elke restore is één transactie. Tabellen tonen en exporteren hoeven de lock niet.
   **Later (uit te werken, geen versie)**
   9. **Zelfbediening voor gebruikers** (eigen bestanden terugzetten vanuit de Files-app). Eisen (besluit
      2026-12-01): een instelling op de beheerpagina, standaard **uit**; een gebruiker kan alleen
