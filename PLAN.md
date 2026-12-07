@@ -572,6 +572,42 @@ in README "Known limitations":
 - **Polish:** `target:add` toonde bij het eerste indexbestand al "about 642 min left" (S3,
   4.568 bestanden, daarna binnen een minuut klaar): een schatting pas na ~5% of na meer dan
   een paar bestanden.
+- **Overzicht en volgorde per versie (besluit 2026-12-01).** De details staan bij de genummerde punten
+  hieronder (lijst 1.1.0/1.2.0); dit is de volgorde waarin we ze oppakken.
+  **1.2.0**
+  1. Feedbackvraag weghalen (punt 9) — klaar 2026-12-01.
+  2. Volledige restore zonder andere schrijvers tijdens de database-restore (punt 13) — klaar 2026-12-01.
+  3. Restore in de webinterface: sneller bladeren, rustigere tabel, terugzetten per gebruiker
+     repareren (ook verwijderde bestanden en versies), Team-mappen (#32) (punt 11) — klaar 2026-12-02.
+  4. Meerdere uploads tegelijk, met een instelling, standaard 2 (punt 3) — S3 klaar 2026-12-03; SFTP
+     niet (besluit 2026-12-03, gemeten: geen winst bij een gewone lijn).
+  5. Alleen de database terughalen, CLI-only (punt 10) — gebouwd 2026-12-03.
+  Klaar: host keys in de webinterface duidelijker (punt 14, 2026-12-01).
+  **1.3.0**
+  6. SMB sneller (punt 7; doorgeschoven van 1.2.0, besluit 2026-12-01).
+  7. Support-knop in de app (punt 12).
+  8. Volledige restore op de draaiende installatie, in een eigen restore-modus (zie onder "Doorgeschoven
+     naar v1.3.0").
+  8a. Prullenbak en versies van een Team-map zelf terugzetten (`__groupfolders/<id>/trash|versions`,
+     vervolg op punt 11d; besluit 2026-12-04: naar 1.3.0).
+  **Later (uit te werken, geen versie)**
+  9. **Zelfbediening voor gebruikers** (eigen bestanden terugzetten vanuit de Files-app). Eisen (besluit
+     2026-12-01): een instelling op de beheerpagina, standaard **uit**; een gebruiker kan alleen
+     **lezen** (bladeren en terugzetten naar zijn eigen bestanden), nooit backups wijzigen, verwijderen,
+     pinnen of de opruiming beïnvloeden. Uiterst voorzichtig: ook een bug of ransomware die namens de
+     gebruiker handelt mag geen backup kunnen muteren; een aparte beveiligingsreview vóór het bouwen.
+     Pas na de volledige restore op de draaiende installatie: eerst de restorekant goed afgeschermd.
+  10. **Externe opslag meenemen** (§3.4): koppelingen van External storage (SFTP, SMB, WebDAV, S3,
+     lokaal/NFS) en primaire object storage, via de opslaglaag van Nextcloud. Externe koppelingen
+     standaard niet, per koppeling aan te zetten. Nu: niet ondersteund en zonder waarschuwing
+     overgeslagen (README "Known limitations").
+  11. De sleutel niet op de locatie opslaan (kit als enige kopie, met waarschuwing).
+  12. Automatische export per gebruiker in het gewone schema.
+  13. Backlog uit de pre-beta review (geheugen bij zeer grote installaties, twee servers op één
+     locatie, echte sleutelrotatie, wachtwoorden niet op de opdrachtregel, packs zonder index).
+  14. Open besluit: is de bevestigingscode van de kit dubbelop?
+  **Doorlopend:** de README (status, roadmap, Known limitations) bijwerken bij elke release en elke
+  wijziging in deze volgorde, op `main` én op de werkbranch.
 - **1.1.0** (geen harde datum: een week was een voorzet, langer mag; de releasefrequentie mag omlaag,
   besluit 2026-11-06):
   **Betere melding voor namen die een snapshot niet kan bevatten** (backslash, stuurteken, geen UTF-8):
@@ -614,30 +650,133 @@ in README "Known limitations":
      (icewind/smb), dus winst over een lange lijn vraagt meerdere packs tegelijk.
      **Besluit 2026-11-08: meerdere uploads tegelijk in 1.2.0**, met een instelling (standaard 2)
      zodat de beheerder het afstemt op zijn server en de omvang van zijn backup.
+     **Gebouwd 2026-12-03 voor S3** (besluit 2026-12-02: eerst S3, dan SFTP; SMB in 1.3.0;
+     WebDAV en FTP niet, te weinig gebruikers): async PutObject via de S3-client van
+     files_external, tot N packs onderweg (instelling per locatie, 1–4, standaard 2, kolom
+     `uploads`, `occ backup:target:uploads`). Een pack telt pas als opgeslagen (index geschreven)
+     na zijn upload; elke stap wacht aan het eind op alles. Gemeten (s3mock, nagebootste lijn,
+     176 MiB): 21 s met 1, 15 s met 2, 14 s met 4. Lezen en uploaden overlappen nog niet: de
+     uploads lopen terwijl de backup wacht.
+     **SFTP: niet gebouwd** (besluit 2026-12-03). Gemeten met phpseclib uit NC35 naar een lokale
+     OpenSSH-server met nagebootste vertraging, 128 MB: RTT 30 ms 2,3 s met 1 verbinding, 1,7 s met
+     2; RTT 122 ms 6,5 s tegen 4,0 s; maar met een upload van 100 Mbit/s bij RTT 122 ms 13,3 tegen
+     12,8 s. Eén verbinding stuurt een pack al in 1024 delen tegelijk (SFTPWriteStream/put()),
+     dus pas boven ~150 Mbit/s upload naar een verre locatie is er winst; op een Storage Box
+     kunnen parallelle schrijvers de schijven laten zoeken, zoals bij lezen.
   4. **Schema per locatie** (besluit 2026-10-19): in de instellingen van een locatie "uit",
      "dagelijks om HH:MM" of "elke N uur (vanaf HH:MM)". Nu is er één `schedule_time` voor alle
      locaties, één keer per dag. Bij de update wordt de huidige tijd het schema van elke
      bestaande locatie (voor bestaande gebruikers verandert er niets).
   5. **Locaties na elkaar laten starten** in plaats van tegelijk: twee runs die dezelfde schijven
      lezen zijn samen niet sneller (gezien op nc01); wachtende runs zichtbaar als "queued".
-  7. **SMB sneller** (gemeten 2026-10-21): lokaal netwerk zonder vertraging (Samba-container op de
+  7. **SMB sneller** — **naar 1.3.0** (besluit 2026-12-01) (gemeten 2026-10-21): lokaal netwerk zonder vertraging (Samba-container op de
      laptop, 1,8 GB) back-up 24,9 MB/s, restore 27,6 MiB/s; vanaf Canada naar de Storage Box (130 ms)
      2,6 MiB/s, omdat SMB per blok op het antwoord wacht. Grotere schrijfblokken, en vooruitlezen
      bij een restore zoals SFTP (IReadsAhead) of meerdere packs tegelijk. Een NAS met 1 Gbit haalt
      ~110 MB/s: daar is winst.
      Ook de index: `target:add` over SMB vanaf Canada haalt ~1 indexbestand per seconde (4.927
      bestanden ~85 min), want SMB krijgt geen `getMany()` met verzoeken tegelijk zoals S3 en SFTP.
-  6. **Notitie achteraf bij een restorepunt**, te wijzigen in de lijst. Het label in de snapshot
+  6. **Notitie achteraf bij een restorepunt** — **klaar in 1.1.0** (`occ backup:note`, restorepagina), te wijzigen in de lijst. Het label in de snapshot
      is versleuteld en ligt vast; de notitie apart op de locatie bewaren (bijv. in de catalogus),
      zodat een nieuwe server na een DR hem ook ziet.
-  8. **Herstelpunt vastpinnen** (besluit 2026-10-25): een herstelpunt dat het bewaarbeleid
+  8. **Herstelpunt vastpinnen** — **klaar in 1.1.0** (`occ backup:pin`, restorepagina) (besluit 2026-10-25): een herstelpunt dat het bewaarbeleid
      nooit opruimt (bijv. "vóór de upgrade naar NC 35"), in de lijst en met
      `occ backup:pin <snapshot>` / `--unpin`. Op de locatie bewaren (catalogus), zodat de
      opschoning het ziet, ook na een DR; vastgepinde punten tellen niet mee in last/daily/weekly.
-  9. **Feedbackvraag weghalen in 1.2.0** (besluit 2026-11-07, niet in 1.1.0): de regel "We would like
+  9. **Feedbackvraag weghalen in 1.2.0** — **klaar** (2026-12-01) (besluit 2026-11-07, niet in 1.1.0): de regel "We would like
      to hear how NG Backup works for you ... Share your experience" in de beheerpagina blijft tot
      dan staan. Er komt weinig feedback bij zo'n 150 downloads per versie; geen bericht is goed
      bericht. Het formulier (`experience.yml`) in de issues blijft.
+  10. **Alleen de database terughalen, CLI-only** (besluit 2026-11-10). Aanleiding: op nc01 liep
+     de automatische AIO-update 34 → 35 vast op een migratie van de (uitgeschakelde) app
+     files_archive; AIO had alle apps uitgezet en hun status alleen in het geheugen bewaard, dus
+     wat aan stond (en voor welke groepen) was weg. Uit de database in het restorepunt van 02:45
+     is `oc_appconfig` (rijen `enabled`) met een eenmalig script gelezen. Te bouwen:
+     `occ backup:restore:db <locatie> <snapshot>` met `--tables=` (één of meer tabellen) en
+     `--to-directory=DIR` (per tabel een leesbaar bestand, zonder iets aan de database te doen),
+     of zonder `--to-directory` de gekozen tabellen terugzetten in de draaiende instantie, in
+     onderhoudsmodus, met dezelfde controles als `restore:full` (schema, eigen ngb-rijen blijven).
+     Eventueel `--where` voor alleen sommige rijen (zoals `configkey = 'enabled'`). Geen web-UI:
+     daar kan een beheerder weinig mee.
+     **Gebouwd 2026-12-03:** `occ backup:restore:db <locatie> <snapshot>` toont de tabellen;
+     `-t/--tables` (met of zonder prefix), `-w/--where kolom=waarde` (herhaalbaar, alles moet
+     kloppen), `-d/--to-directory` (CSV per tabel, NULL leeg, binair base64). Terugzetten: één
+     transactie, onderhoudsmodus, wachten op andere sessies (zoals restore:full), vragen of
+     `--force`. Tabel moet hier bestaan en de kolommen van de backup hebben; geen gelijke
+     hoofdversie vereist (zodat een restorepunt van vóór een mislukte update bruikbaar is).
+     Eigen `ngb_`-tabellen geweigerd, eigen rijen in appconfig blijven, tellers (PostgreSQL) gaan
+     nooit terug.
+  11. **Restore in de webinterface** (besluit 2026-11-25), voor 1.2.0:
+     a. Caching, zodat bladeren door een restorepunt sneller gaat.
+     b. Een tabel zonder lijnen voor een rustiger weergave.
+     c. Bestanden van één gebruiker terugzetten repareren, ook verwijderde bestanden en versies.
+     d. Bestanden van Team-mappen terugzetten repareren (issue #32).
+     Gebouwd 2026-12-02: (a) mappenlijsten per herstelpunt in de app data (laatste 5, niet in de
+     backup); (b) tabel met grootte, aantal bestanden en datum; (c) prullenbak en versies van een
+     gebruiker naar een nieuwe map "Restored <datum> (deleted files|versions)", tijd in de naam;
+     (d) Team-mappen in alle drie de standen, geschreven via een lid met schrijfrecht (besluit
+     2026-12-02: alleen beheerders, leden komen mee met de zelfbediening). Nog niet: prullenbak en
+     versies van een Team-map zelf (`__groupfolders/<id>/trash|versions`), naar 1.3.0 (besluit
+     2026-12-04).
+  12. **Support-knop in de app** (besluit 2026-11-25), voor **1.3.0**: een knop op de pagina in
+     Nextcloud met uitleg dat de code open source en vrij te gebruiken blijft, dat support optioneel
+     is en te koop via Nextcloud (enterprise support) of rechtstreeks bij Ensembia, en een link naar
+     de NG Backup-supportpagina op de website. Overwegen (2026-12-01): daarbij ook een link naar de
+     repository en de vraag om een ster in de app store.
+  13. **Volledige restore: geen andere schrijvers tijdens de database-restore** (besluit 2026-11-28).
+     Aanleiding: in CI (`full-restore-roundtrip.sh 35-apache sqlite to-pgsql`) faalde de restore
+     af en toe met `duplicate key ... oc_activity_pkey`: een ander proces schreef een activiteit
+     tussen het legen van de tabel en het terugzetten van de rijen. De restore faalt dan veilig
+     (alles teruggedraaid, onderhoudsmodus blijft aan, opnieuw met `--force`), maar beter is het
+     te voorkomen.
+     Oorzaak (uitgezocht 2026-12-01): de installatie van de verse Nextcloud-container
+     (`occ maintenance:install` in de entrypoint) was nog bezig de voorbeeldbestanden van de admin
+     te kopiëren en hun rijen te schrijven, terwijl `occ status` al "installed: true" zei. Geen
+     achtergrondtaak, dus wachten op `oc_jobs` had niet geholpen; een `LOCK TABLE` op PostgreSQL ook
+     niet (dan schrijft de installatie haar rijen ná de restore in de teruggezette database, erger
+     dan de veilige rollback). Gebouwd (besluit 2026-12-01):
+     a. Vóór het vervangen van de database (na onderhoudsmodus aan en `--install-apps`) wacht de
+        restore tot geen andere sessie op de database bezig is (PostgreSQL `pg_stat_activity`,
+        MySQL/MariaDB `PROCESSLIST`; bezig = een opdracht, een open transactie of minder dan 5 s
+        stil). Na 2 minuten nog bezig: stoppen zonder iets te veranderen, de sessies noemen,
+        onderhoudsmodus weer uit. SQLite wachtte al op de schrijfvergrendeling.
+     b. De test wacht tot de entrypoint klaar is (Apache draait), niet alleen op "installed: true",
+        en test het wachten en het stoppen met een sessie die bezig blijft.
+     Grens: de database laat alleen sessies van Nextclouds eigen databasegebruiker zien (MySQL
+     zonder PROCESS-recht); een open transactie van een stille sessie ziet MySQL niet.
+  14. **Host keys in de webinterface duidelijker** (besluit 2026-11-30, na de upgrade van nc01 naar 1.1.1):
+     a. Knop **Test** bij een locatie: een draaiend wieltje (en de knop uitgeschakeld) zolang de test
+        loopt. Een SFTP-test met het ophalen van de host keys duurt 5 s of langer; zonder teken dat er
+        iets gebeurt klikken mensen nog een keer.
+     b. **Bewerken** van een SFTP-locatie: een regel over de host keys, zodat niemand zoekt naar velden
+        die er bewust niet zijn. Bijv. "Host keys: 3 pinned" / "Host keys: not pinned", met de uitleg dat
+        je ze niet met de hand invoert maar via Test bekijkt en vastzet (of
+        `occ backup:target:host-key --set`). Of de vastgezette keys nog bij de server passen, laat de
+        regel zien als dat bekend is (bijv. na Test); anders verwijst hij naar Test.
+- **1.1.1** (besluit 2026-11-25), vóór 1.2.0, vanaf `main`:
+  1. **#33** restore met server-side encryptie: bestanden blijven versleuteld. Eerst de omweg, dan
+     echte ontsleuteling.
+  2. **#34** SFTP: host key controleren tegen een verwachte waarde. files_external controleert de host
+     key niet zonder ingelogde gebruiker (nextcloud/server#14108; getest op NC 32 en 35: occ en cron
+     accepteren elke key). Per locatie alle SHA-256-fingerprints van de server vastleggen (NC 32 krijgt
+     de RSA-key, NC 35 de Ed25519-key van dezelfde Storage Box), via `readHostKeys()` aanbieden zodat de
+     controle vóór `login()` gebeurt.
+     **Werking (besluit 2026-11-25):** fingerprint ingevuld → controleren, en niet verder gaan als hij
+     niet klopt (duidelijke fout met verwachte en ontvangen fingerprint). Geen fingerprint → gewoon
+     doorgaan, zoals nu (geen trust on first use). Bij het aanmaken of testen van een verbinding de
+     vraag "Host key vastleggen?" met de fingerprints van de server; vastleggen bij het aanmaken geeft
+     geen notificatie. Wijzigt een beheerder een vastgelegde fingerprint (nieuwe key geaccepteerd) of
+     verwijdert iemand er een (bijv. om een back-up toch door te laten gaan), dan krijgen alle
+     beheerders een Nextcloud-notificatie (geen mail, zie uitgangspunten), zodat ze kunnen nagaan of
+     dat verwacht was of een MITM-aanval. Locatie zonder fingerprint: rustige hint "host key not
+     pinned" op de beheerpagina en in `occ backup:status`, niets blokkeert.
+     Ons voorstel voor files_external zelf staat in #14108: centrale opslag van host keys (alleen het
+     systeem schrijft) en een optionele fingerprint in de verbindingsgegevens.
+  3. **Na 1.1.1 (week van 7 dec): PR bij nextcloud/server voor files_external**, voorstel (b): een
+     optioneel veld `host_key_fingerprint` (SHA-256, één of meer) in de SFTP-verbinding, gecontroleerd
+     vóór `login()`; zonder veld verandert er niets. Met de testopstelling (twee SFTP-servers onder één
+     naam) als bewijs. Eerst de review-ronde. NG Backup geeft de fingerprint aan files_external door
+     zodra een Nextcloud-versie dat veld heeft.
 - **Bevindingen DR-test op PVE02 (2026-10-17, snapshot van nc01, 1 TB, AIO → gewone NC 34 met
   PostgreSQL 18)** — voor **1.0.0-rc.2**:
   1. Tabellen van apps die bij de backup **niet aanstonden** (restanten: Deck, ONLYOFFICE,
@@ -703,8 +842,9 @@ in README "Known limitations":
 - **Open:** of de bevestigingscode van de kit dubbelop is (nog niet over besloten).
 
 Doorgeschoven naar **v1.3.0** (fase 3, niet meer fase 2): in-place volledige restore
-(eigen restore-modus i.p.v. onderhoudsmodus) en zelfbediening voor gebruikers (eigen bestanden
-terugzetten vanuit de Files-app).
+(eigen restore-modus i.p.v. onderhoudsmodus). Zelfbediening voor gebruikers (eigen bestanden
+terugzetten vanuit de Files-app) staat sinds 2026-12-01 onder "Later", met eisen: zie het overzicht
+per versie.
 
 **Let op (ontdekt 2026-10-05):** Nextcloud's eigen `info.xsd` staat voor `<version>` alleen
 `[0-9]+(\.[0-9]+){0,2}` toe — geen `-alpha`/`-beta`/`-rc`-achtervoegsel. De stabiliteitsaanduiding

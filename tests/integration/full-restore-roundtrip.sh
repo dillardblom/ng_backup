@@ -185,6 +185,10 @@ docker run -d --name ngb-frt-restore --network "$NET" $RESTORE_DB \
 	-e NEXTCLOUD_ADMIN_USER=admin -e NEXTCLOUD_ADMIN_PASSWORD=admin \
 	-v "$APP:/var/www/html/custom_apps/ng_backup:ro" -v "$SHARED:/mnt/shared" "$IMAGE" >/dev/null
 for i in $(seq 1 90); do run_on ngb-frt-restore status 2>/dev/null | grep -q "installed: true" && break; sleep 3; done
+# "installed: true" comes while occ maintenance:install is still copying the admin's skeleton files
+# (and writing their rows): wait until the entrypoint has finished and started Apache.
+for i in $(seq 1 90); do docker exec ngb-frt-restore cat /proc/1/cmdline 2>/dev/null | tr '\0' ' ' | grep -q '^apache2' && break; sleep 2; done
+docker exec ngb-frt-restore cat /proc/1/cmdline | tr '\0' ' ' | grep -q '^apache2' || fail "the restore instance did not finish its installation"
 docker exec ngb-frt-restore chown www-data:www-data /var/www/html/custom_apps
 run_on ngb-frt-restore app:enable ng_backup >/dev/null
 docker cp /tmp/ngb-frt-kit.json ngb-frt-restore:/tmp/kit.json
@@ -327,6 +331,57 @@ if [ "$DB" = sqlite ]; then
 		touch("/tmp/frt-side-done");'
 	sleep 1
 fi
+if [ "$DB" != sqlite ] && [ -z "$MODE" ]; then
+	# Another session busy on the database (a background job or installation that was already
+	# running): the restore must wait for it, and stop without changing anything if it stays busy.
+	# The session uses Nextcloud's own database user, as Nextcloud's own processes do.
+	docker exec -i -u www-data ngb-frt-restore sh -c 'cat > /tmp/frt-busy.php' <<'PHP'
+<?php
+// "always": busy until /tmp/frt-busy-stop; "maintenance": busy until 8 s after maintenance mode is on
+$cfg = fn () => (function () { $CONFIG = []; include '/var/www/html/config/config.php'; return $CONFIG; })();
+$c = $cfg();
+$pg = $c['dbtype'] === 'pgsql';
+[$host, $port] = array_pad(explode(':', $c['dbhost'], 2), 2, null);
+$p = new PDO(($pg ? 'pgsql' : 'mysql') . ":host=$host;dbname={$c['dbname']}" . ($port ? ";port=$port" : ''),
+	$c['dbuser'], $c['dbpassword'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$p->query('SELECT 1')->fetchAll();
+touch('/tmp/frt-busy-ready'); // connected: the restore can see this session
+$until = microtime(true) + 600;
+while (microtime(true) < $until && !file_exists('/tmp/frt-busy-stop')) {
+	if ($argv[1] === 'maintenance' && !file_exists('/tmp/frt-busy-seen') && !empty($cfg()['maintenance'])) {
+		touch('/tmp/frt-busy-seen');
+		$until = microtime(true) + 8;
+	}
+	$p->query($pg ? 'SELECT pg_sleep(0.5)' : 'SELECT SLEEP(0.5)')->fetchAll();
+}
+touch('/tmp/frt-busy-done');
+PHP
+	busy_start() { # mode: start the busy session and wait until it is connected
+		docker exec ngb-frt-restore rm -f /tmp/frt-busy-ready
+		docker exec -d -u www-data ngb-frt-restore php /tmp/frt-busy.php "$1"
+		for i in $(seq 1 40); do docker exec ngb-frt-restore test -f /tmp/frt-busy-ready && return 0; sleep 0.5; done
+		fail "the busy session did not connect to the database"
+	}
+	busy_start always
+	run_on ngb-frt-restore config:app:set ng_backup restore_full_wait_seconds --value=3 --type=integer >/dev/null
+	set +e
+	OUT=$(run_on ngb-frt-restore backup:restore:full offsite "$SNAP" --no-interaction 2>&1); CODE=$?
+	set -e
+	docker exec ngb-frt-restore touch /tmp/frt-busy-stop
+	[ "$CODE" = 1 ] || { printf '%s\n' "$OUT" | tail -20; fail "the restore did not stop for a session that stayed busy (exit $CODE)"; }
+	printf '%s\n' "$OUT" | grep -q "still busy after 3 seconds" || { printf '%s\n' "$OUT" | tail -20; fail "the stopped restore does not say why"; }
+	printf '%s\n' "$OUT" | grep -q "SLEEP(0.5)\|pg_sleep(0.5)" || { printf '%s\n' "$OUT" | tail -20; fail "the stopped restore does not name the busy session"; }
+	run_on ngb-frt-restore status 2>&1 | grep "maintenance: false" >/dev/null || fail "maintenance mode stayed on after a restore that changed nothing"
+	run_on ngb-frt-restore config:app:get ng_backup restore_full_started >/dev/null 2>&1 && fail "a restore that changed nothing left its 'started' marker behind"
+	run_on ngb-frt-restore user:list | grep frtest >/dev/null && fail "the database was changed by a restore that stopped"
+	ok "a session that stays busy: the restore stops before changing anything and names it"
+	for i in $(seq 1 20); do docker exec ngb-frt-restore test -f /tmp/frt-busy-done && break; sleep 0.5; done
+	docker exec ngb-frt-restore rm -f /tmp/frt-busy-stop /tmp/frt-busy-done
+	run_on ngb-frt-restore config:app:delete ng_backup restore_full_wait_seconds >/dev/null
+	# Busy until 8 s after the restore switched maintenance mode on: the restore waits, then runs
+	busy_start maintenance
+	WAIT_FOR_SESSION=1
+fi
 sftp_logins() { docker logs ngb-frt-sftp 2>&1 | grep -c "Accepted password" || true; }
 [ "$MODE" = sftp ] && LOGINS_BEFORE=$(sftp_logins)
 OUT=$(run_on ngb-frt-restore backup:restore:full offsite "$SNAP" "${RESTORE_OPTS[@]}" 2>&1) || {
@@ -338,6 +393,12 @@ printf '%s\n' "$OUT" | grep -q "maintenance mode while the restore runs" || fail
 run_on ngb-frt-restore status 2>&1 | grep "maintenance: false" >/dev/null || fail "maintenance mode is still on after the restore"
 run_on ngb-frt-restore config:app:get ng_backup restore_full_started >/dev/null 2>&1 && fail "the restore left its 'started' marker behind"
 ok "backup:restore:full completed, in maintenance mode and out of it again"
+if [ -n "${WAIT_FOR_SESSION:-}" ]; then
+	docker exec ngb-frt-restore test -f /tmp/frt-busy-seen || fail "the busy session did not see maintenance mode"
+	printf '%s\n' "$OUT" | grep -q "Waiting until other sessions on the database have finished" || { printf '%s\n' "$OUT" | head -20; fail "the restore did not wait for the busy session"; }
+	printf '%s\n' "$OUT" | grep -q "The other sessions have finished" || { printf '%s\n' "$OUT" | head -20; fail "the restore did not say the wait was over"; }
+	ok "the restore waited for another busy session on the database"
+fi
 if [ "$DB" = sqlite ]; then
 	docker exec ngb-frt-restore touch /tmp/frt-side-stop
 	for i in $(seq 1 20); do docker exec ngb-frt-restore test -f /tmp/frt-side-done && break; sleep 0.5; done

@@ -11,6 +11,65 @@ Each heading starts with that `<version>`, once: the app store shows a release t
 whose heading starts with its `x.y.z` and ignores anything after it, so `## [1.0.0-rc.6]` would be
 shown under 1.0.0. The git tag of a release candidate goes after the date.
 
+## [1.2.0] - 2026-12-07
+
+### Added
+- Restore deleted files and older versions of a user, in the web interface and with
+  `occ backup:restore` (`data/<user>/files_trashbin/files/...`, `data/<user>/files_versions/...`).
+  They go into a new folder in the user's files, "Restored <date> (deleted files)" or
+  "Restored <date> (versions)", with the time they were deleted or saved in their names.
+- Restore the files of a Team folder, in the web interface and with `occ backup:restore`, in all
+  three modes (#32). NG Backup writes through the files of a member who can change files in the
+  Team folder (the administrator who started the restore, if they are one), so versions and the
+  trash work as for user files.
+- Several uploads at once for backups to S3: a full pack's upload starts and the next pack is
+  filled, with up to the set number of uploads in flight, which all move while the backup waits.
+  A setting per location, 1 to 4, default 2 (the location's **Edit** form, or
+  `occ backup:target:uploads`); each upload holds a pack of 32 MB in memory. In a test over a
+  simulated slower line, 176 MiB took 21 s with 1, 15 s with 2 and 14 s with 4 uploads at once.
+  Other types of location upload one at a time. Not for SFTP: one connection already sends a
+  pack in many parts at once, and in tests a second one only helped with an upload faster than
+  about 150 Mbit/s to a location far away.
+- `occ backup:restore:db`: only the database of a restore point. Lists its tables; writes tables
+  to CSV files (`--to-directory`) without touching the database; or puts the rows of some tables
+  back on the running installation (`--tables`, and `--where column=value` for only some rows),
+  in one transaction and in maintenance mode, for a repair after a failed update or a mistake in
+  one table. NG Backup's own tables and settings are left alone, and ids never go back.
+
+### Changed
+- Browsing a restore point in the web interface is fast after the first folder: the folder
+  listings of the last 5 restore points opened are kept in NG Backup's app data (left out of
+  backups) instead of reading the restore point's file list from the location for every folder.
+  A restore point with so many folders and files that its listings do not fit in a third of PHP's
+  memory limit (with 512 MB, about 140,000 files in separate folders) is kept in parts: the file
+  list is read once for each large folder that is opened, and the folders below one that fits
+  come from the cache.
+- The folders and files of a restore point are shown in a table without lines, with size, number
+  of files and modification time.
+- The restore modes in the web interface are named as in `occ backup:restore`: New folder, Merge
+  (other files stay) and Replace (files that are not in the backup go to the trash).
+- Each restore into a new folder gets a folder of its own: a second one in the same minute goes into
+  "Restored <date> 2" instead of writing into the first.
+- The Test button of a location shows a spinner and cannot be clicked again while the test runs;
+  with the host key check it takes 5 seconds or more. "Connect and add" and "Connect and save"
+  show one too.
+- Editing an SFTP location says whether its host keys are pinned and, after a test, whether the
+  server still offers them. Host keys have no fields in the form: Test reads them from the server,
+  and after you compared them, "Pin host keys" pins them (or `occ backup:target:host-key`).
+- `occ backup:restore:full` waits, before it replaces the database, for other sessions that are
+  busy on it (PostgreSQL, MySQL/MariaDB): a background job or an installation that was already
+  running when maintenance mode went on. A row such a process wrote in between made the restore
+  fail with a duplicate key (it was rolled back and could be run again). It sees the sessions the
+  database shows to Nextcloud's database user; one that is idle for 5 seconds counts as finished
+  (on PostgreSQL only without an open transaction). If a session is still busy after 2 minutes,
+  the restore stops before it changes the database or files and names the session (apps that
+  `--install-apps` installed stay). Maintenance mode then goes off again, unless it was on before
+  or an earlier restore was interrupted. On SQLite the restore already waited for the write lock.
+
+### Removed
+- The "Share your experience" line at the top of the admin page. Feedback stays welcome in the
+  issues, where the experience report form remains.
+
 ## [1.1.1] - 2026-11-28
 
 ### Security

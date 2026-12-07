@@ -26,6 +26,7 @@ return [
 		['name' => 'AdminApi#setHostKeys', 'url' => '/api/targets/{id}/host-keys', 'verb' => 'PUT'],
 		['name' => 'AdminApi#scanHostKeys', 'url' => '/api/host-keys/scan', 'verb' => 'POST'],
 		['name' => 'AdminApi#setTargetLimit', 'url' => '/api/targets/{id}/limit', 'verb' => 'PUT'],
+		['name' => 'AdminApi#setTargetUploads', 'url' => '/api/targets/{id}/uploads', 'verb' => 'PUT'],
 		['name' => 'AdminApi#startBackup', 'url' => '/api/backups', 'verb' => 'POST'],
 		['name' => 'AdminApi#tick', 'url' => '/api/tick', 'verb' => 'POST'],
 		['name' => 'AdminApi#setPauseHeavyJobs', 'url' => '/api/settings/pause-heavy-jobs', 'verb' => 'PUT'],

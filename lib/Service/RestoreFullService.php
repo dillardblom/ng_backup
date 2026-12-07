@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\NgBackup\Service;
 
 use OCA\NgBackup\Db\DbDumper;
+use OCA\NgBackup\Db\OtherSessions;
 use OCA\NgBackup\Db\Target;
 use OCP\App\IAppManager;
 use OCP\IConfig;
@@ -115,7 +116,7 @@ final class RestoreFullService {
 	 *
 	 * @return array{dbReport:array, dataFiles:int, configKeys:int, dbConsistent:bool, missingApps:list<string>, maintenanceLeftOn:bool, skipped:array<string, string>, dbError:?string, salvageDir:?string, configError:?string}
 	 */
-	public function restoreFull(Target $target, string $snapshotId, bool $skipMissingTables = false, bool $salvage = false): array {
+	public function restoreFull(Target $target, string $snapshotId, bool $skipMissingTables = false, bool $salvage = false, ?\Closure $notice = null): array {
 		// Maintenance mode for the whole restore: background jobs (cron.php stops in maintenance
 		// mode), page visits (AJAX cron) and users must not write into tables or the data
 		// directory while they are being replaced; a row written in between would collide with a
@@ -158,7 +159,16 @@ final class RestoreFullService {
 			$this->leases->dropShared(PruneService::lockKey($target));
 		}
 		$appConfig->setValueInt(\OCA\NgBackup\AppInfo\Application::APP_ID, self::INTERRUPTED_KEY, time());
-		$result = $this->restoreInMaintenance($target, $snapshotId, $skipMissingTables, $check, $salvage);
+		try {
+			$result = $this->restoreInMaintenance($target, $snapshotId, $skipMissingTables, $check, $salvage, $notice);
+		} catch (OtherDatabaseSessionsException $e) {
+			// Stopped before anything changed: open the instance again, as after a refused check
+			if (!$interrupted) {
+				$appConfig->deleteKey(\OCA\NgBackup\AppInfo\Application::APP_ID, self::INTERRUPTED_KEY);
+			}
+			$reopen();
+			throw $e;
+		}
 		$appConfig->deleteKey(\OCA\NgBackup\AppInfo\Application::APP_ID, self::INTERRUPTED_KEY);
 		if (!$wasInMaintenance) {
 			$this->config->setSystemValue('maintenance', false);
@@ -167,8 +177,8 @@ final class RestoreFullService {
 	}
 
 	/** @return array{dbReport:array, dataFiles:int, configKeys:int, dbConsistent:bool, missingApps:list<string>, skipped:array<string, string>, dbError:?string, salvageDir:?string, configError:?string} */
-	private function restoreInMaintenance(Target $target, string $snapshotId, bool $skipMissingTables, array $check, bool $salvage): array {
-		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $skipMissingTables, $check, $salvage) {
+	private function restoreInMaintenance(Target $target, string $snapshotId, bool $skipMissingTables, array $check, bool $salvage, ?\Closure $notice): array {
+		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $skipMissingTables, $check, $salvage, $notice) {
 			$beat = LeaseService::throttled($refresh);
 			$repo = $this->targets->repository($target);
 			$meta = $repo->snapshotMeta($snapshotId);
@@ -178,6 +188,9 @@ final class RestoreFullService {
 			$dbError = $check['dbUnreadable'] ?? null;
 			$skipped = $salvage ? [] : null;
 			$dataDir = rtrim($this->config->getSystemValueString('datadirectory'), '/');
+			if ($dbError === null && isset($meta['db'])) {
+				$this->waitForOtherSessions($beat, $notice);
+			}
 			if ($dbError === null) {
 				try {
 					$this->restoreDatabase($repo, $meta, $manifest, $dbReport, $beat, $skipMissingTables);
@@ -232,6 +245,47 @@ final class RestoreFullService {
 				'dbConsistent' => (bool)($manifest['consistent'] ?? true), 'missingApps' => $check['missingApps'],
 				'skipped' => $skipped ?? [], 'dbError' => null, 'salvageDir' => null, 'configError' => $configError];
 		});
+	}
+
+	/**
+	 * Wait until no other session is busy on the database (see OtherSessions), up to
+	 * restore_full_wait_seconds (app setting, default 120): maintenance mode keeps new work out,
+	 * but a background job or an installer that was already running goes on, and a row it
+	 * writes while tables are being replaced collides with a restored one. Still busy then: stop
+	 * before anything changed (OtherDatabaseSessionsException).
+	 */
+	public function waitForOtherSessions(callable $beat, ?\Closure $notice): void {
+		$sessions = new OtherSessions($this->db);
+		$limit = max(0, \OCP\Server::get(\OCP\IAppConfig::class)->getValueInt(\OCA\NgBackup\AppInfo\Application::APP_ID, 'restore_full_wait_seconds', 120));
+		$deadline = time() + $limit;
+		$told = false;
+		while (true) {
+			try {
+				$busy = $sessions->busy() ?? [];
+				$beat();
+			} catch (\Throwable $e) {
+				// as when they stay busy: nothing has been replaced yet
+				throw new OtherDatabaseSessionsException('Could not check for other sessions on the database, so the restore did not start; the database and files were not changed: ' . $e->getMessage(), 0, $e);
+			}
+			if ($busy === []) {
+				break;
+			}
+			if (time() >= $deadline) {
+				throw new OtherDatabaseSessionsException(sprintf(
+					"Other sessions on the database are still busy after %d seconds, so the restore did not start:\n  %s\n"
+					. 'Maintenance mode keeps new work out, but a background job or an installation that was already running goes on. '
+					. 'The database and files were not changed. Wait until they have finished (or stop them), then run the same command again.',
+					$limit, implode("\n  ", $busy)));
+			}
+			if (!$told && $notice !== null) {
+				$notice(sprintf("Waiting until other sessions on the database have finished (up to %d seconds):\n  %s", $limit, implode("\n  ", $busy)));
+				$told = true;
+			}
+			sleep(1);
+		}
+		if ($told && $notice !== null) {
+			$notice('The other sessions have finished; the restore starts.');
+		}
 	}
 
 	/**

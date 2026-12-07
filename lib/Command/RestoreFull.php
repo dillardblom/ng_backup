@@ -49,6 +49,11 @@ were removed long ago are created from the structure recorded in the backup (bac
 1.0.0-rc.2 or later), so they do not block the restore. Older backups do not record it: the
 command then lists those tables per app, and --skip-missing-tables leaves them out.
 
+Nextcloud is in maintenance mode while the restore runs. Before the database is replaced, the
+restore waits until no other session on the database is busy (a background job or installation
+that was already running), for up to 2 minutes; if one still is, it stops before it changes
+the database or files (apps that --install-apps installed stay). Not on SQLite: there the restore waits for the database's write lock.
+
 Steps: the database is replaced (consistent, in one transaction); the data directory is restored
 directly in place; config.php is merged in -- everything from the backup except the database
 connection and data directory settings, which stay as occ maintenance:install configured them
@@ -97,9 +102,15 @@ HELP);
 				}
 			}
 			$output->writeln('Nextcloud is in maintenance mode while the restore runs; it is switched off when the restore completes.');
-			$result = $this->restoreFull->restoreFull($target, $snapshot, $skipMissingTables, $salvage);
+			$result = $this->restoreFull->restoreFull($target, $snapshot, $skipMissingTables, $salvage,
+				static fn (string $message) => $output->writeln($message));
 		} catch (\Throwable $e) {
 			$output->writeln('<error>' . $e->getMessage() . '</error>');
+			if ($e instanceof \OCA\NgBackup\Service\OtherDatabaseSessionsException
+				&& !\OCP\Server::get(\OCP\IConfig::class)->getSystemValueBool('maintenance', false)) {
+				$output->writeln('Maintenance mode is off again.');
+				return 1;
+			}
 			if (\OCP\Server::get(\OCP\IConfig::class)->getSystemValueBool('maintenance', false)) {
 				$output->writeln('The restore had started: the instance may be partly restored, and maintenance mode stays on so that nobody uses it like that.');
 				$output->writeln('Fix the cause, then switch maintenance mode off and run the same command again with --force, in one line:');

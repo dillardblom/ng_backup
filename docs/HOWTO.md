@@ -45,6 +45,10 @@ occ backup:target:add local local -a null::null -o datadir=/mnt/backup
   `backup:target:add` refuses SMB when the extension is missing.
 - **NFS:** not a backend of its own. Mount the export on the server and use the `local` backend
   with the mount point as `datadir`.
+- **Uploads at once (S3):** a backup to S3 has 2 uploads in flight by default, which helps over a
+  long line or a slow connection. Set 1 to 4 (each upload holds a pack of 32 MB in memory) in the
+  web interface (**Edit** next to the location) or with `occ backup:target:uploads offsite 4`.
+  Other types of location upload one at a time.
 
 Verify the location before relying on it:
 
@@ -101,16 +105,173 @@ occ backup:browse offsite <snapshot>
 occ backup:restore offsite <snapshot> data/<uid>/files/Docs --mode=new-folder
 occ backup:restore offsite <snapshot> data/<uid>/files/Docs --mode=merge
 occ backup:restore offsite <snapshot> data/<uid>/files/Docs --mode=replace
+occ backup:restore offsite <snapshot> data/<uid>/files_trashbin/files
+occ backup:restore offsite <snapshot> data/<uid>/files_versions/Docs
+occ backup:restore offsite <snapshot> data/__groupfolders/<id>/files/Plans --mode=merge
 occ backup:restore offsite <snapshot> config --to-directory=/var/tmp/restore-config
 ```
 
-- `new-folder` (default): puts the files in "Restored <date>" next to the original. Safest choice.
-- `merge`: adds missing files, keeps current ones.
-- `replace`: overwrites the folder. Replaced files keep their old content as a version, and removed
-  files go to the trash.
+- `new-folder` (default): puts the files in "Restored <date>" in the user's files (or in the Team
+  folder). Nothing existing is changed. Safest choice.
+- `merge`: into the original place. Files that are there are overwritten and keep their old
+  content as a version; other files stay.
+- `replace`: like `merge`, and files that are not in the restore point go to the trash.
+- Deleted files (`files_trashbin/files`) and older versions (`files_versions`) of a user go into a
+  new folder only: "Restored <date> (deleted files)" or "Restored <date> (versions)", with the time
+  they were deleted or saved in their names, such as `report (version 2026-11-30 14.05.12).odt`.
+- Team folders: `data/__groupfolders/<id>/files/...` (or `data/__groupfolders/<id>/...` for a Team
+  folder without separate storage), in all three modes. NG Backup writes through the files of a
+  member who can change files in it, so versions and the trash work as for user files.
 - `--to-directory`: writes raw files to a local directory (for example `config/`).
 
-## 6. Back up and restore one user
+## 6. Only the database
+
+`occ backup:restore:db` takes rows from the database in a restore point and either writes them to
+files for you to read, or puts them back into the running Nextcloud. Use it for a repair where a
+full restore would undo far too much:
+
+- an update that failed halfway and switched apps off, so you no longer know which ones were on;
+- the settings of one app, or of one user, that were changed or lost by mistake;
+- looking up how something was at an earlier moment (an old setting, an old share), without
+  changing anything.
+
+Not for: files (section 5), a whole user (section 7), or a server that is lost (section 8).
+
+### How it works
+
+- **Look** (`-d`/`--to-directory`): the chosen rows go to CSV files, one per table. The database
+  is not touched. Always safe.
+- **Put back** (without `-d`): the rows in this Nextcloud that match your selection are deleted,
+  and the rows of the backup that match it are inserted. Rows outside your selection stay exactly
+  as they are. A matching row that was added after the backup is removed; a matching row that was
+  deleted after the backup comes back.
+- You select with `-t`/`--tables` (one or more tables, with or without the prefix: `appconfig` or
+  `oc_appconfig`) and `-w`/`--where column=value`. `--where` given more than once: all must match.
+  Without `--where`, the whole table becomes as in the backup.
+- `--where` compares exactly, as text: no wildcards, no "or", and it never matches an empty
+  (NULL) value. For two apps, run the command twice.
+- Everything happens in one transaction: if anything goes wrong, nothing has changed.
+- Nextcloud is in maintenance mode while the rows are put back (usually a few seconds). The command
+  first waits until other work on the database has finished, up to 2 minutes; if something is
+  still busy then, it stops without changing anything. Run it again a little later.
+- NG Backup's own tables and settings are never put back: they describe the backups this restore
+  reads. Ids (counters) never go back, so nothing new gets an id that is already in use.
+- A restore point made with an older Nextcloud version works, as long as this installation has
+  the columns of the backup's tables. That is what makes it useful right after a failed update.
+
+### Step by step
+
+**1. Make a backup of how things are now.** This is your way back if the result is not what you
+wanted: the same command can put the rows back from that backup.
+
+```
+occ backup:status
+occ backup:run offsite -l before-db-repair
+```
+
+Is a backup to this location already running? Let it finish first, and then run the command: it
+would otherwise continue that backup, whose copy of the database can be hours old. Check that the
+newest restore point in `occ backup:list offsite` has your label, and note its id. Another label
+there means that a scheduled backup was continued after all: run the command again.
+
+**2. Choose the restore point** from before the problem (the date and time are in the list):
+
+```
+occ backup:list offsite
+```
+
+**3. Find the table.** Without options the command lists the tables in the restore point, with
+their number of rows:
+
+```
+occ backup:restore:db offsite <snapshot>
+```
+
+**4. Look before you change anything.** Write exactly the selection you want to put back to a
+file and read it. Choose a new or empty directory; the command never overwrites a file.
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled -d /var/tmp/ngb-db
+less /var/tmp/ngb-db/oc_appconfig.csv
+```
+
+The first line has the column names. An empty field is NULL; binary columns are in base64. The
+files open in a spreadsheet too; text that a spreadsheet would run as a formula (it starts with
+`=`, `+`, `-` or `@`) has a `'` in front that is not in the database. Check that the rows are the ones you expect, and that there are
+not more of them than you meant.
+
+**5. Put back that same selection.** Use the same `-t` and `-w` as in step 4, without `-d`. The
+command shows what it is about to replace and asks for confirmation:
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled
+```
+
+It reports per table how many rows it removed and how many it put back from the backup.
+
+**6. Check the result** in Nextcloud (for the example: `occ app:list`). If the web interface
+still shows the old state, restart the web server or PHP-FPM, which clears memory caches.
+Then remove the CSV files from step 4; they can contain personal data.
+
+Not what you wanted? Put the rows back from the backup of step 1, with the same `-t` and `-w`.
+
+### Examples
+
+Which apps were enabled before a failed update, and switch them back on:
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled -d /var/tmp/ngb-apps
+occ backup:restore:db offsite <snapshot> -t appconfig -w configkey=enabled
+```
+
+The settings of one app (the app id is in `occ app:list`):
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w appid=richdocuments -d /var/tmp/ngb-office
+occ backup:restore:db offsite <snapshot> -t appconfig -w appid=richdocuments
+```
+
+One setting of one app:
+
+```
+occ backup:restore:db offsite <snapshot> -t appconfig -w appid=core -w configkey=backgroundjobs_mode
+```
+
+The personal settings of one user:
+
+```
+occ backup:restore:db offsite <snapshot> -t preferences -w userid=alice
+```
+
+Only look, nothing changes: which shares a user had.
+
+```
+occ backup:restore:db offsite <snapshot> -t share -w uid_owner=alice -d /var/tmp/ngb-shares
+```
+
+In a script, add `--force`: without it, the command refuses to change anything when it cannot
+ask.
+
+### Be careful with
+
+- **Settings tables** (`appconfig`, `preferences`) are the safe ones: their rows stand on their
+  own.
+- **Most other tables refer to each other and to the files on disk.** `filecache`, `storages`
+  and `mounts` describe the files in the data directory; shares, activities, comments, tags and
+  versions point at file ids; calendars and contacts have their objects in other tables. Putting
+  one of those back on its own can leave Nextcloud with rows that point at nothing, or files it
+  no longer knows. For those, look with `-d` and fix by hand. If much is wrong, a full restore
+  of a copy on a test server (section 8) is the safer way.
+- **Never put back `users` or `accounts` on their own:** for one user, use section 7.
+- **A whole table without `--where`** also removes every row added since the backup. Narrow it
+  down whenever you can.
+- **"Nothing was changed"** after an error about a duplicate key: a row in the backup has the same
+  id as a row that was added since. Narrow `--where` so that row is not in the selection, or
+  fix it by hand from the CSV file.
+- A table that does not exist here (an app that is not installed) is not put back: install the app
+  first.
+
+## 7. Back up and restore one user
 
 Needs the `user_migration` app. NG Backup asks before installing it:
 
@@ -142,7 +303,7 @@ occ backup:user:restore offsite users/<uid>/<exportId> --mode=as-backup
   NG Backup reuses `user_migration`'s importer, so this list is not extended.
 - Keep the last few exports per user: `occ backup:retention --user-last=3`.
 
-## 7. Disaster recovery: restore the whole server
+## 8. Disaster recovery: restore the whole server
 
 Server lost? Follow the step-by-step [DISASTER-RECOVERY.md](DISASTER-RECOVERY.md).
 
@@ -171,7 +332,7 @@ Stuck? [Ensembia](https://www.ensembia.com), the developer of NG Backup, offers 
 restoring a backup after a crash. You keep your passphrase to yourself: it is never needed by
 anyone helping you.
 
-## 8. Retention
+## 9. Retention
 
 ```
 occ backup:retention --last=3 --daily=7 --weekly=4 --monthly=12
@@ -190,7 +351,7 @@ Snapshots are kept according to the policy, and their data is deleted only after
 (set with `backup:key:init --delete-delay-days`). `occ backup:prune offsite --dry-run` shows what would be
 removed without changing anything.
 
-## 9. Checklist before you rely on it
+## 10. Checklist before you rely on it
 
 - [ ] Key created, passphrase stored off-server, recovery kit stored off-server
 - [ ] Location added; `backup:status` shows it reachable

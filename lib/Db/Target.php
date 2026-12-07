@@ -34,6 +34,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setScheduleZone(?string $v)
  * @method int|null getScheduleSince()
  * @method void setScheduleSince(?int $v)
+ * @method int|null getUploads()
+ * @method void setUploads(?int $v)
  */
 final class Target extends Entity {
 	protected string $name = '';
@@ -48,11 +50,20 @@ final class Target extends Entity {
 	protected ?string $schedule = null;
 	protected ?string $scheduleZone = null;
 	protected ?int $scheduleSince = null;
+	protected ?int $uploads = null;
+
+	/** Uploads at once when the location's column is empty (see PackWriter::setUploads()). */
+	public const DEFAULT_UPLOADS = 2;
 
 	public function __construct() {
 		$this->addType('scheduleSince', 'integer');
 		$this->addType('createdAt', 'integer');
 		$this->addType('appendOnly', 'boolean');
 		$this->addType('maxBytes', 'integer');
+		$this->addType('uploads', 'integer');
+	}
+
+	public function uploadsAtOnce(): int {
+		return $this->uploads ?? self::DEFAULT_UPLOADS;
 	}
 }

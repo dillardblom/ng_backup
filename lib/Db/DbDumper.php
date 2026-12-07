@@ -191,27 +191,10 @@ final class DbDumper {
 					continue;
 				}
 				$this->db->executeStatement('DELETE FROM ' . $this->db->quoteIdentifier($table));
-				$columns = null;
+				$columns = [];
 				$binary = [];
 				$batch = [];
-				foreach ($repo->readLines($info['blobs']) as $line) {
-					if ($line === '') {
-						continue;
-					}
-					$data = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
-					if ($columns === null) {
-						$columns = $data['columns'];
-						$binary = array_flip($data['binary']);
-						continue;
-					}
-					$row = [];
-					foreach ($columns as $i => $col) {
-						$value = $data[$i];
-						if (is_array($value) && isset($value['$b'])) {
-							$value = base64_decode($value['$b'], true); // text that was not valid UTF-8
-						}
-						$row[] = ($value !== null && isset($binary[$col])) ? base64_decode($value, true) : $value;
-					}
+				foreach (self::rows($repo, $info) as [$columns, $binary, $row]) {
 					$batch[] = $row;
 					if (count($batch) >= self::INSERT_ROWS) {
 						$total += $this->insertBatch($table, $columns, $batch, $binary);
@@ -256,6 +239,218 @@ final class DbDumper {
 			}
 		}
 		return $total;
+	}
+
+	/**
+	 * The rows of one table in a dump, decoded: binary columns and text that was not valid UTF-8
+	 * as their raw bytes, numbers as strings, NULL as null.
+	 *
+	 * @param array{blobs: list<string>, ...} $info the table's entry in the manifest
+	 * @return \Generator<int, array{0: list<string>, 1: array<string, int>, 2: list<mixed>}> columns, binary columns (as keys), row
+	 */
+	public static function rows(Repository $repo, array $info): \Generator {
+		$columns = null;
+		$binary = [];
+		foreach ($repo->readLines($info['blobs']) as $line) {
+			if ($line === '') {
+				continue;
+			}
+			$data = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+			if ($columns === null) {
+				/** @var list<string> $columns */
+				$columns = $data['columns'];
+				$binary = array_flip($data['binary']);
+				continue;
+			}
+			$row = [];
+			foreach ($columns as $i => $col) {
+				$value = $data[$i];
+				if (is_array($value) && isset($value['$b'])) {
+					$value = base64_decode($value['$b'], true); // text that was not valid UTF-8
+				}
+				$row[] = ($value !== null && isset($binary[$col])) ? base64_decode($value, true) : $value;
+			}
+			yield [$columns, $binary, $row];
+		}
+	}
+
+	/**
+	 * The columns of one table in a dump (its header line), without reading its rows.
+	 *
+	 * @param array{blobs: list<string>, ...} $info
+	 * @return list<string>
+	 */
+	public static function columns(Repository $repo, array $info): array {
+		foreach ($repo->readLines($info['blobs']) as $line) {
+			if ($line !== '') {
+				return json_decode($line, true, 512, JSON_THROW_ON_ERROR)['columns'];
+			}
+		}
+		return [];
+	}
+
+	/**
+	 * Put back the rows of some tables on a running installation (occ backup:restore:db), in one
+	 * transaction: the rows that match $where are deleted and the dump's rows that match it are
+	 * inserted; other rows stay. Without $where, the whole table becomes as in the dump.
+	 *
+	 * - $keep: per table, rows that are never touched, as [column, value] (NG Backup's own app
+	 *   settings: they describe the location this restore reads from).
+	 * - Foreign keys are suspended and checked again before the commit, as in restore().
+	 * - Counters (PostgreSQL) never go back: they go after the data at most, so ids handed out
+	 *   since the backup are not handed out twice.
+	 *
+	 * @param array<string, array{blobs: list<string>, ...}> $tables manifest entries of the tables to restore; they must exist here
+	 * @param array<string, string> $where column => value, all must match
+	 * @param array<string, array{0: string, 1: string}> $keep
+	 * @return array<string, array{deleted: int, inserted: int}>
+	 */
+	public function restoreRows(Repository $repo, array $tables, array $where = [], array $keep = [], ?callable $heartbeat = null): array {
+		$report = [];
+		$this->db->beginTransaction();
+		$foreignKeys = [];
+		try {
+			$foreignKeys = $this->suspendForeignKeys();
+			foreach ($tables as $table => $info) {
+				$deleted = $where === []
+					? $this->deleteAllBut($table, $keep[$table] ?? null)
+					: $this->deleteMatching($table, $where, $keep[$table] ?? null, $heartbeat);
+				$inserted = 0;
+				$read = 0;
+				$batch = [];
+				$columns = [];
+				$binary = [];
+				foreach (self::rows($repo, $info) as [$columns, $binary, $row]) {
+					if (++$read % 1000 === 0 && $heartbeat !== null) {
+						$heartbeat(); // also while no row matches
+					}
+					if (!self::matches($columns, $row, $where, $keep[$table] ?? null)) {
+						continue;
+					}
+					$batch[] = $row;
+					if (count($batch) >= self::INSERT_ROWS) {
+						$inserted += $this->insertBatch($table, $columns, $batch, $binary);
+						$batch = [];
+					}
+				}
+				if ($batch !== []) {
+					$inserted += $this->insertBatch($table, $columns, $batch, $binary);
+				}
+				$report[$table] = ['deleted' => $deleted, 'inserted' => $inserted];
+			}
+			$this->restoreSequences([], [], array_keys($tables));
+			$this->resumeForeignKeys($foreignKeys);
+			$this->db->commit();
+		} catch (\Throwable $e) {
+			$this->db->rollBack();
+			if (in_array('SET FOREIGN_KEY_CHECKS = 1', $foreignKeys, true)) {
+				$this->db->executeStatement('SET FOREIGN_KEY_CHECKS = 1');
+			}
+			throw $e;
+		}
+		return $report;
+	}
+
+	/** @param array{0: string, 1: string}|null $keep */
+	private function deleteAllBut(string $table, ?array $keep): int {
+		$q = fn (string $i): string => $this->db->quoteIdentifier($i);
+		if ($keep === null) {
+			return $this->db->executeStatement('DELETE FROM ' . $q($table));
+		}
+		return $this->db->executeStatement('DELETE FROM ' . $q($table) . ' WHERE ' . $q($keep[0]) . ' IS NULL OR ' . $q($keep[0]) . ' <> ?', [$keep[1]]);
+	}
+
+	/**
+	 * Delete the rows that match $where exactly, by the same rule as matches() (the rows put back
+	 * after it). SQL's = is looser on MySQL (case, trailing spaces, accents) and SQLite (01 = 1),
+	 * so the rows it finds are checked here once more, and deleted by their primary key. Read in
+	 * batches in primary-key order: a selection can be millions of rows.
+	 *
+	 * @param array<string, string> $where
+	 * @param array{0: string, 1: string}|null $keep
+	 */
+	private function deleteMatching(string $table, array $where, ?array $keep, ?callable $heartbeat = null): int {
+		$q = fn (string $i): string => $this->db->quoteIdentifier($i);
+		$pk = $this->db->createSchemaManager()->introspectTable($table)->getPrimaryKey()?->getColumns() ?? [];
+		if ($pk === []) {
+			throw new \RuntimeException("$table has no primary key: --where cannot be used on it");
+		}
+		$columns = array_values(array_unique(array_merge($pk, array_keys($where), $keep === null ? [] : [$keep[0]])));
+		$conditions = [];
+		$params = [];
+		foreach ($where as $col => $value) {
+			$conditions[] = $q($col) . ' = ?';
+			$params[] = $value;
+		}
+		$keys = implode(', ', array_map($q, $pk));
+		$select = 'SELECT ' . implode(', ', array_map($q, $columns)) . ' FROM ' . $q($table) . ' WHERE ' . implode(' AND ', $conditions);
+		$after = ' AND (' . $keys . ') > (' . implode(', ', array_fill(0, count($pk), '?')) . ')';
+		$order = ' ORDER BY ' . $keys . ' LIMIT ' . self::BATCH;
+		$delete = 'DELETE FROM ' . $q($table) . ' WHERE ' . implode(' AND ', array_map(fn (string $c): string => $q($c) . ' = ?', $pk));
+		$at = array_flip($columns);
+		$deleted = 0;
+		$last = [];
+		do {
+			$rows = $this->db->fetchAllNumeric($select . ($last === [] ? '' : $after) . $order, array_merge($params, $last));
+			foreach ($rows as $row) {
+				$row = array_values(array_map(fn (mixed $v): mixed => is_resource($v) ? stream_get_contents($v) : $v, $row));
+				$last = array_map(fn (string $c): mixed => $row[$at[$c]], $pk);
+				if (self::matches($columns, $row, $where, $keep)) {
+					$deleted += (int)$this->db->executeStatement($delete, $last);
+				}
+			}
+			if ($heartbeat !== null) {
+				$heartbeat();
+			}
+		} while (count($rows) === self::BATCH);
+		return $deleted;
+	}
+
+	/**
+	 * Whether a row of the dump is one to restore: every column in $where has that value (as
+	 * text), and it is not a row to keep.
+	 *
+	 * @param list<string> $columns
+	 * @param list<mixed> $row
+	 * @param array<string, string> $where
+	 * @param array{0: string, 1: string}|null $keep
+	 */
+	public static function matches(array $columns, array $row, array $where, ?array $keep = null): bool {
+		$at = array_flip($columns);
+		$value = static function (string $col) use ($at, $row): mixed {
+			$i = $at[$col] ?? null;
+			return $i === null ? null : ($row[$i] ?? null);
+		};
+		foreach ($where as $col => $wanted) {
+			$have = $value($col);
+			if ($have === null || (string)self::scalar($have) !== $wanted) {
+				return false;
+			}
+		}
+		return $keep === null || $value($keep[0]) !== $keep[1];
+	}
+
+	/**
+	 * A value from the driver as the dump has it: drivers differ in returning numbers and booleans
+	 * as such or as text. A float in its shortest exact form (var_export, serialize_precision),
+	 * not the lossy 14 digits of a (string) cast.
+	 */
+	private static function scalar(mixed $value): mixed {
+		return match (true) {
+			is_float($value) => var_export($value, true),
+			is_bool($value) => $value ? '1' : '0',
+			is_int($value) => (string)$value,
+			default => $value,
+		};
+	}
+
+	/** @return list<string> the columns of a table here */
+	public function liveColumns(string $table): array {
+		$names = [];
+		foreach ($this->db->createSchemaManager()->introspectTable($table)->getColumns() as $column) {
+			$names[] = $column->getName();
+		}
+		return $names;
 	}
 
 	/**
@@ -535,13 +730,8 @@ final class DbDumper {
 					} elseif (is_string($row[$i]) && !mb_check_encoding($row[$i], 'UTF-8')) {
 						// Keep invalid UTF-8 byte-exact instead of substituting characters.
 						$row[$i] = ['$b' => base64_encode($row[$i])];
-					} elseif (is_float($row[$i])) {
-						// var_export uses serialize_precision (shortest exact form), not the lossy
-						// 14-digit 'precision' of a (string) cast.
-						$row[$i] = var_export($row[$i], true);
-					} elseif (is_int($row[$i]) || is_bool($row[$i])) {
-						// Normalise: drivers differ in returning numbers as int or string.
-						$row[$i] = (string)(is_bool($row[$i]) ? (int)$row[$i] : $row[$i]);
+					} else {
+						$row[$i] = self::scalar($row[$i]);
 					}
 				}
 				yield [$key, json_encode($row, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];

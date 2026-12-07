@@ -207,9 +207,9 @@ final class BackupService {
 			$loadedAt = $run->getUpdatedAt();
 			$target = $this->targets->get((string)$run->getTargetId());
 			// Reopen when another process took a step since ours (its packs are not in our copy of
-			// the index) or the location was edited (password, folder, size limit).
+			// the index) or the location was edited (password, folder, size limit, uploads at once).
 			$settings = json_encode([$target->getBackend(), $target->getAuth(), $target->getOptions(),
-				$target->getBasePath(), $target->getRepositoryId(), $target->getMaxBytes()], JSON_THROW_ON_ERROR);
+				$target->getBasePath(), $target->getRepositoryId(), $target->getMaxBytes(), $target->getUploads()], JSON_THROW_ON_ERROR);
 			if ($repo === null || $loadedAt !== $savedBefore || ($this->openedWith[$repo] ?? null) !== $settings) {
 				// Opening reads the index listing, which takes minutes on a slow location with many
 				// packs: that time does not count, or each step would store one blob and stop.
@@ -303,6 +303,7 @@ final class BackupService {
 			}
 			return $saved;
 		} catch (\Throwable $e) {
+			$repo?->settlePacks();
 			$repo = null; // may hold blobs of a half-written pack: the next step opens it afresh
 			if ($loadedAt === null) {
 				// The run could not even be loaded: there is nothing fresh to mark as failed, and
@@ -452,6 +453,7 @@ final class BackupService {
 		$instanceId = $this->config->getSystemValueString('instanceid');
 		$exclude = [
 			"data/appdata_$instanceId/preview",
+			"data/appdata_$instanceId/ng_backup/" . BrowseCache::FOLDER,
 			"data/updater-$instanceId",
 			'data/nextcloud.log',
 			'data/nextcloud.log.*',

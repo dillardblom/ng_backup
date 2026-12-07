@@ -62,7 +62,7 @@ final class AdminApiController extends Controller {
 				'repositoryId' => $t->getRepositoryId(), 'createdAt' => $t->getCreatedAt(), 'appendOnly' => (bool)$t->getAppendOnly(),
 				'maxBytes' => $t->getMaxBytes(), 'storedBytes' => $this->alerts->lastStoredBytes($t),
 				'schedule' => (string)$t->getSchedule(), 'scheduleZone' => $this->schedule->zoneOr($t->getScheduleZone()),
-				'hostKeys' => $this->hostKeyCount($t)];
+				'hostKeys' => $this->hostKeyCount($t), 'uploads' => $t->uploadsAtOnce(), 'uploadsAhead' => $this->targets->canUploadAhead($t)];
 		}
 		$shown = $this->runs->findShown($allRuns ? null : time() - \OCA\NgBackup\Command\Status::RECENT_DAYS * 86400);
 		$queued = array_flip(array_map(static fn (Run $r): int => $r->getId(), array_slice($this->backups->runsInTurn(), 1)));
@@ -220,9 +220,9 @@ final class AdminApiController extends Controller {
 	}
 
 	#[PasswordConfirmationRequired]
-	public function addTarget(string $name, string $backend, string $auth, array $options = [], string $path = 'ng_backup', ?float $maxGb = null): JSONResponse {
+	public function addTarget(string $name, string $backend, string $auth, array $options = [], string $path = 'ng_backup', ?float $maxGb = null, ?int $uploads = null): JSONResponse {
 		try {
-			$r = $this->targets->add($name, $backend, $auth, $options, $path);
+			$r = $this->targets->add($name, $backend, $auth, $options, $path, uploads: $uploads);
 			if ($maxGb !== null && $maxGb > 0) {
 				$this->targets->setMaxBytes($r['target'], (int)round($maxGb * 1073741824));
 			}
@@ -259,6 +259,17 @@ final class AdminApiController extends Controller {
 	public function setTargetLimit(int $id, ?float $maxGb = null): JSONResponse {
 		$t = $this->targets->setMaxBytes($this->targets->get((string)$id), ($maxGb !== null && $maxGb > 0) ? (int)round($maxGb * 1073741824) : null);
 		return new JSONResponse(['maxBytes' => $t->getMaxBytes()]);
+	}
+
+	/** Uploads at once for backups (PackWriter::setUploads()). */
+	#[PasswordConfirmationRequired]
+	public function setTargetUploads(int $id, int $uploads): JSONResponse {
+		try {
+			$t = $this->targets->setUploads($this->targets->get((string)$id), $uploads);
+		} catch (\InvalidArgumentException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
+		return new JSONResponse(['uploads' => $t->uploadsAtOnce()]);
 	}
 
 	#[PasswordConfirmationRequired]
@@ -386,17 +397,24 @@ final class AdminApiController extends Controller {
 
 	public function browse(int $targetId, string $snapshotId, string $path = ''): JSONResponse {
 		try {
-			return new JSONResponse($this->restore->browse($this->targets->get((string)$targetId), $snapshotId, $path));
+			$path = trim($path, '/');
+			$items = $this->restore->browse($this->targets->get((string)$targetId), $snapshotId, $path);
+			foreach ($items as &$item) {
+				$item['restore'] = $this->restore->restoreKind(($path === '' ? '' : $path . '/') . $item['name']);
+			}
+			unset($item);
+			return new JSONResponse(['items' => $items, 'restore' => $path === '' ? null : $this->restore->restoreKind($path)]);
 		} catch (\Throwable $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
 	}
 
-	/** Queue a restore of user files; it runs as a background job and shows up in the runs. */
+	/** Queue a restore of user files, deleted files, versions or a Team folder (RestoreService::restoreKind()); it runs as a background job and shows up in the runs. */
 	#[PasswordConfirmationRequired]
 	public function startRestore(int $targetId, string $snapshotId, string $path, string $mode = RestoreService::MODE_NEW_FOLDER): JSONResponse {
 		if (!in_array($mode, [RestoreService::MODE_NEW_FOLDER, RestoreService::MODE_MERGE, RestoreService::MODE_REPLACE], true)
-			|| !\OCA\NgBackup\Repository\Repository::isSafePath($path) || !preg_match('#^data/[^/]+/files(/.*)?$#', $path)) {
+			|| ($kind = $this->restore->restoreKind($path)) === null
+			|| (in_array($kind, ['trash', 'versions'], true) && $mode !== RestoreService::MODE_NEW_FOLDER)) {
 			return new JSONResponse(['error' => 'Invalid path or mode'], Http::STATUS_BAD_REQUEST);
 		}
 		try {

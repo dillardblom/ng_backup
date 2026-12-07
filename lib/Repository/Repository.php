@@ -44,6 +44,7 @@ final class Repository {
 	private BlobIndex $index;
 	private ?PackWriter $runPacks = null;
 	private ?int $maxBytes = null;
+	private int $uploads = 1;
 	private Catalog $catalog;
 	private PackReader $packReader;
 	/** @var array<string, array<string, mixed>> meta record of the snapshot read last */
@@ -120,6 +121,18 @@ final class Repository {
 	/** Refuse uploads that would make the stored data larger than this (null = no limit). */
 	public function setMaxBytes(?int $maxBytes): void {
 		$this->maxBytes = $maxBytes;
+	}
+
+	/** Uploads at once for a backup, where the location can (see PackWriter::setUploads()). */
+	public function setUploads(int $uploads): void {
+		$this->uploads = $uploads;
+		$this->runPacks?->setUploads($uploads);
+	}
+
+	private function newRunPacks(): PackWriter {
+		$packs = new PackWriter($this->backend, $this->cipher, $this->index, 32 * 1048576, $this->maxBytes);
+		$packs->setUploads($this->uploads);
+		return $packs;
 	}
 
 	public function storedBytes(): int {
@@ -699,7 +712,7 @@ final class Repository {
 	 * run is done, so the last pack is uploaded before anything references it.
 	 */
 	public function blobWriter(array &$stats): BlobWriter {
-		$this->runPacks ??= new PackWriter($this->backend, $this->cipher, $this->index, 32 * 1048576, $this->maxBytes);
+		$this->runPacks ??= $this->newRunPacks();
 		$packs = $this->runPacks;
 		return new BlobWriter(function (string $data) use ($packs, &$stats): string {
 			return $this->storeBlob($data, $packs, $stats);
@@ -717,6 +730,14 @@ final class Repository {
 
 	public function flushPacks(): void {
 		$this->runPacks?->flush();
+	}
+
+	/**
+	 * After an error elsewhere, before this repository is dropped: wait for the uploads in flight
+	 * and index those that made it. A pack without an index is never cleaned up. Never throws.
+	 */
+	public function settlePacks(): void {
+		$this->runPacks?->drain();
 	}
 
 	/**
@@ -740,7 +761,7 @@ final class Repository {
 
 	/** Store one blob of file data in the current run (deduplicated); returns its id. */
 	public function storeData(string $data, array &$stats): string {
-		$this->runPacks ??= new PackWriter($this->backend, $this->cipher, $this->index, 32 * 1048576, $this->maxBytes);
+		$this->runPacks ??= $this->newRunPacks();
 		return $this->storeBlob($data, $this->runPacks, $stats);
 	}
 

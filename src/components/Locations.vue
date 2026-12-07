@@ -16,7 +16,12 @@
 				<span v-if="tests[target.id]" :class="tests[target.id].ok ? 'ngb-ok' : 'ngb-err'">
 					{{ tests[target.id].ok ? t('ng_backup', 'OK, {n} snapshots', { n: tests[target.id].snapshots }) : tests[target.id].error }}
 				</span>
-				<NcButton variant="tertiary" @click="test(target)">{{ t('ng_backup', 'Test') }}</NcButton>
+				<NcButton variant="tertiary" :disabled="!!testing[target.id]" @click="test(target)">
+					<template v-if="testing[target.id]" #icon>
+						<NcLoadingIcon :size="20" />
+					</template>
+					{{ testing[target.id] ? t('ng_backup', 'Testing …') : t('ng_backup', 'Test') }}
+				</NcButton>
 				<NcButton variant="tertiary" @click="startEdit(target)">{{ t('ng_backup', 'Edit') }}</NcButton>
 				<NcButton variant="tertiary" @click="remove(target)">{{ t('ng_backup', 'Remove') }}</NcButton>
 				<div v-if="keys[target.id]" class="ngb-keys">
@@ -62,6 +67,11 @@
 			<NcNoteCard v-if="editing" type="info">
 				{{ t('ng_backup', 'Editing "{name}". The new settings must lead to the same repository, so its backups and history are kept. Leave a password field empty to keep the stored password.', { name: editing.name }) }}
 			</NcNoteCard>
+			<NcNoteCard v-if="editingHostKeys" :type="editingHostKeys.type">
+				<p>{{ editingHostKeys.status }}</p>
+				<p>{{ t('ng_backup', 'Host keys are not entered here: NG Backup reads them from the server. Use Test next to the location to see them and to pin, accept or remove them.') }}</p>
+				<p v-if="editingHostKeys.pinned">{{ t('ng_backup', 'The pinned keys are kept when you save, also with another host: a server with other keys is refused. Changing the type to something other than SFTP removes them and notifies all administrators.') }}</p>
+			</NcNoteCard>
 			<NcTextField v-model="form.name" :label="t('ng_backup', 'Name')" />
 			<NcSelect v-model="backend" :options="backends" label="name" :input-label="t('ng_backup', 'Type')" :clearable="false" />
 			<NcSelect v-if="backend" v-model="auth" :options="backend.auth" label="name" :input-label="t('ng_backup', 'Authentication')" :clearable="false" />
@@ -73,6 +83,8 @@
 			<NcTextField v-model="form.path" :label="t('ng_backup', 'Folder on the location for the backups')" />
 			<NcTextField v-model="form.maxGb" type="number" min="0" :label="t('ng_backup', 'Maximum size in GiB')"
 				:helper-text="form.maxGb ? t('ng_backup', 'Backups stop at this size; administrators are warned at 80%.') : t('ng_backup', 'Empty = unlimited: everything stored is billed by your provider, and nothing stops a backup that keeps growing.')" />
+			<NcTextField v-if="backend?.id === 'amazons3'" v-model="form.uploads" type="number" min="1" max="4" :label="t('ng_backup', 'Uploads at once')"
+				:helper-text="t('ng_backup', '1 to 4. More is faster over a long line or a slow connection; each upload holds a pack of 32 MB in memory.')" />
 			<div v-if="newKeys" class="ngb-keys">
 				<template v-if="newKeys.error">
 					<span class="ngb-err">{{ t('ng_backup', 'The server\'s host keys could not be read: {error}', { error: newKeys.error }) }}</span>
@@ -84,7 +96,12 @@
 				</template>
 			</div>
 			<div class="ngb-row">
-				<NcButton type="submit" variant="primary" :disabled="busy || !form.name || !backend || !auth">{{ editing ? t('ng_backup', 'Connect and save') : t('ng_backup', 'Connect and add') }}</NcButton>
+				<NcButton type="submit" variant="primary" :disabled="busy || !form.name || !backend || !auth">
+					<template v-if="busy" #icon>
+						<NcLoadingIcon :size="20" />
+					</template>
+					{{ editing ? t('ng_backup', 'Connect and save') : t('ng_backup', 'Connect and add') }}
+				</NcButton>
 				<NcButton @click="adding = false; editing = null; newKeys = null">{{ t('ng_backup', 'Cancel') }}</NcButton>
 			</div>
 		</form>
@@ -94,9 +111,10 @@
 
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { t } from '@nextcloud/l10n'
+import { n, t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
+import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcPasswordField from '@nextcloud/vue/components/NcPasswordField'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
@@ -117,12 +135,35 @@ const backends = ref([])
 const backend = ref(null)
 const auth = ref(null)
 const tests = reactive({})
+const testing = reactive({}) // locations whose test runs now: a test with the host key scan takes 5 s or more
 const keys = reactive({}) // host keys per location, after a test (SFTP)
 const newKeys = ref(null) // host keys of the server of a location being added (SFTP): { server, pin, error }
-const form = reactive({ name: '', path: 'ng_backup', options: {}, maxGb: '' })
+const form = reactive({ name: '', path: 'ng_backup', options: {}, maxGb: '', uploads: '2' })
 
 const matches = (k) => k.server.some((key) => k.pinned.includes(key.fingerprint))
 const unpinned = (k) => k.server.filter((key) => !k.pinned.includes(key.fingerprint))
+// Editing an SFTP location: whether its host keys are pinned, and whether they still match when a
+// test has shown that. There are no fields for them, so say where they are.
+const editingHostKeys = computed(() => {
+	const target = editing.value
+	if (!target || target.hostKeys === null || target.hostKeys === undefined) {
+		return null
+	}
+	// A test shows the pins as stored now; the list may be older.
+	const k = keys[target.id]
+	const count = k && !k.error ? k.pinned.length : target.hostKeys
+	if (count === 0) {
+		return { type: 'info', status: t('ng_backup', 'Host keys: not pinned. Any server under this host name is accepted for scheduled backups.') }
+	}
+	const pinned = n('ng_backup', 'Host keys: {n} pinned.', 'Host keys: {n} pinned.', count, { n: count })
+	if (!k || k.error) {
+		return { pinned: true, type: 'info', status: pinned + ' ' + t('ng_backup', 'Test the location to see whether the server still offers them.') }
+	}
+	if (!matches(k)) {
+		return { pinned: true, type: 'error', status: pinned + ' ' + t('ng_backup', 'At the last test the server offered none of them: backups to this location are refused.') }
+	}
+	return { pinned: true, type: 'success', status: pinned + ' ' + t('ng_backup', 'At the last test the server offered them.') }
+})
 // Read again when the server changes: the keys shown must be those of the server that is added.
 watch(() => [backend.value?.id, form.options.host, form.options.port], () => { newKeys.value = null })
 
@@ -162,7 +203,7 @@ async function startAdd() {
 	error.value = ''
 	editing.value = null
 	newKeys.value = null
-	Object.assign(form, { name: '', path: 'ng_backup', options: {}, maxGb: '' })
+	Object.assign(form, { name: '', path: 'ng_backup', options: {}, maxGb: '', uploads: '2' })
 	backend.value = null
 	adding.value = true
 	try {
@@ -182,7 +223,7 @@ async function startEdit(target) {
 		backend.value = backends.value.find((b) => b.id === settings.backend) ?? null
 		auth.value = backend.value?.auth.find((a) => a.id === settings.auth) ?? null
 		Object.assign(form, { name: settings.name, path: settings.path, options: Object.fromEntries(Object.entries(settings.options).map(([k, v]) => [k, v ?? ''])),
-			maxGb: target.maxBytes ? String(+(target.maxBytes / 1073741824).toFixed(2)) : '' })
+			maxGb: target.maxBytes ? String(+(target.maxBytes / 1073741824).toFixed(2)) : '', uploads: String(target.uploads ?? 2) })
 		await nextTick()
 		prefilling = false
 		editing.value = target
@@ -197,6 +238,7 @@ async function save() {
 	busy.value = true
 	error.value = ''
 	const maxGb = form.maxGb === '' ? null : Number(form.maxGb)
+	const uploads = Math.min(4, Math.max(1, Math.round(Number(form.uploads) || 2)))
 	try {
 		await confirmPassword()
 		if (editing.value) {
@@ -211,7 +253,11 @@ async function save() {
 			if (maxGb !== (editing.value.maxBytes ? Number((editing.value.maxBytes / 1073741824).toFixed(2)) : null)) {
 				await api.setTargetLimit(editing.value.id, maxGb)
 			}
+			if (backend.value.id === 'amazons3' && uploads !== editing.value.uploads) {
+				await api.setTargetUploads(editing.value.id, uploads)
+			}
 			delete tests[editing.value.id]
+			delete keys[editing.value.id]
 		} else {
 			if (backend.value.hostKeys && newKeys.value === null) {
 				// First ask whether to pin the server's host keys; the next click adds the location.
@@ -235,12 +281,12 @@ async function save() {
 			if (newKeys.value?.pin && newKeys.value.server.length) {
 				options.host_key_fingerprints = newKeys.value.server.map((key) => key.fingerprint)
 			}
-			await api.addTarget({ name: form.name, backend: backend.value.id, auth: auth.value.id, options, path: form.path, maxGb })
+			await api.addTarget({ name: form.name, backend: backend.value.id, auth: auth.value.id, options, path: form.path, maxGb, uploads: backend.value.id === 'amazons3' ? uploads : null })
 			newKeys.value = null
 		}
 		adding.value = false
 		editing.value = null
-		Object.assign(form, { name: '', path: 'ng_backup', options: {}, maxGb: '' })
+		Object.assign(form, { name: '', path: 'ng_backup', options: {}, maxGb: '', uploads: '2' })
 		emit('changed')
 	} catch (e) {
 		error.value = e?.message || ''
@@ -249,15 +295,35 @@ async function save() {
 	}
 }
 
+const running = {} // the test of a location that runs now, as a promise
+
 async function test(target) {
+	if (testing[target.id]) {
+		return
+	}
+	running[target.id] = runTest(target)
+	await running[target.id]
+}
+
+async function runTest(target) {
+	testing[target.id] = true
 	delete keys[target.id]
-	tests[target.id] = await api.testTarget(target.id)
-	if (target.hostKeys !== null && target.hostKeys !== undefined) {
+	delete tests[target.id]
+	try {
 		try {
-			keys[target.id] = await api.hostKeys(target.id)
+			tests[target.id] = await api.testTarget(target.id)
 		} catch (e) {
-			keys[target.id] = { pinned: [], server: [], error: e?.message || '' }
+			tests[target.id] = { ok: false, error: e?.message || '' }
 		}
+		if (target.hostKeys !== null && target.hostKeys !== undefined) {
+			try {
+				keys[target.id] = await api.hostKeys(target.id)
+			} catch (e) {
+				keys[target.id] = { pinned: [], server: [], error: e?.message || '' }
+			}
+		}
+	} finally {
+		delete testing[target.id]
 	}
 }
 
@@ -270,6 +336,7 @@ async function pinKeys(target, server) {
 		await api.setHostKeys(target.id, server.map((key) => key.fingerprint))
 		delete keys[target.id]
 		emit('changed')
+		await running[target.id] // a test started before the pins were saved says nothing about them
 		await test(target)
 	} catch (e) {
 		error.value = e?.message || ''

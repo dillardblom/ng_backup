@@ -100,9 +100,16 @@ final class LeaseService {
 	public function with(string $name, string $mode, int $ttl, callable $fn): mixed {
 		$id = $this->acquire($name, $mode, $ttl);
 		try {
-			return $fn(fn () => $this->refresh($id, $ttl));
-		} finally {
-			$this->release($id);
+			$result = $fn(fn () => $this->refresh($id, $ttl));
+		} catch (\Throwable $e) {
+			try {
+				$this->release($id);
+			} catch (\Throwable) {
+				// the error of the work itself is the one to report; the lease expires
+			}
+			throw $e;
 		}
+		$this->release($id);
+		return $result;
 	}
 }

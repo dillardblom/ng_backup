@@ -55,7 +55,7 @@ final class RestoreJob extends QueuedJob {
 						$run->setUpdatedAt(time());
 						$run = $this->runs->update($run);
 					}
-				});
+				}, by: isset($req['by']) ? (string)$req['by'] : null);
 			$run->setStatus(Run::DONE);
 			$run->setPhase('done');
 			$run->setStats(json_encode($result, JSON_THROW_ON_ERROR));
