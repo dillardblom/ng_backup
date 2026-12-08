@@ -311,6 +311,10 @@ a 👍 on its issue helps decide what comes first.
 **1.3.0**
 - Restoring the deleted files and older versions of a Team folder.
 - Selecting several files and folders in a folder and restoring them in one go.
+- Checking a restore point from the web interface: the quick check with a button and on a schedule, the
+  deep check (downloads and decrypts everything) on demand. Now only with `occ backup:verify`.
+- A read-only status address for monitoring tools, with a key of its own: the last successful backup,
+  the last result and errors per location.
 - Faster SMB locations: larger blocks, and reading ahead during a restore.
 - A support button in the app: NG Backup stays open source and free to use; support is optional,
   through Nextcloud enterprise support or directly from Ensembia.

@@ -602,6 +602,21 @@ in README "Known limitations":
      vervalt bij het openen van een andere map. Bij het bouwen: bij "nieuwe map" alles in dezelfde nieuwe
      map; de run meldt per onderdeel wat niet lukte; alleen onderdelen van dezelfde soort samen
      (bestanden, prullenbak, versies, Team-map). Voorstel: ook `occ backup:restore` met meer paden.
+  8d. Controle van een herstelpunt via de beheerpagina (verzoek van een gebruiker zonder `occ`; besluit
+     2026-12-08): nu kan het alleen met `occ backup:verify`. De snelle controle (index opnieuw
+     gelezen, alle blokken en packs aanwezig) met een knop en periodiek per locatie; de grondige
+     controle (`--deep`, downloadt en ontsleutelt alles) alleen op verzoek, vanwege de belasting, met
+     vooraf de hoeveelheid data in beeld. Bij het bouwen: als achtergrondjob in stappen die na een
+     onderbreking verdergaan (nu loopt een controle in één keer door), niet tegelijk met een backup;
+     voortgang en uitslag op de pagina, een melding aan de beheerders bij problemen. Voorstel:
+     periodiek = wekelijks, het nieuwste herstelpunt.
+  8e. Status voor monitoring (besluit 2026-12-08): een gedocumenteerd adres, alleen lezen, met een eigen
+     sleutel die op de beheerpagina wordt gemaakt en ingetrokken (dus ook zonder `occ`). Per
+     locatie: laatste geslaagde backup, laatste resultaat met een korte foutcode, of er iets loopt, de
+     laatste controle (8d); plus één totaaloordeel (ok, warning, error). Geen bestandsnamen, servernamen
+     of inloggegevens, ook niet via foutmeldingen. Niet via de app serverinfo: die heeft (7.0.0,
+     Nextcloud 35, bekeken 2026-12-08) geen mogelijkheid voor andere apps om gegevens toe te voegen.
+     Wel dezelfde werkwijze: een OCS-adres met een sleutel in een header en bescherming tegen raden.
   **Later (uit te werken, geen versie)**
   9. **Zelfbediening voor gebruikers** (eigen bestanden terugzetten vanuit de Files-app). Eisen (besluit
      2026-12-01): een instelling op de beheerpagina, standaard **uit**; een gebruiker kan alleen
