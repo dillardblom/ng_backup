@@ -620,6 +620,12 @@ in README "Known limitations":
      Niet via de app serverinfo: die heeft (7.0.0, Nextcloud 35, bekeken 2026-12-08) geen mogelijkheid
      voor andere apps om gegevens toe te voegen. Wel dezelfde werkwijze: een OCS-adres met een sleutel in
      een header (niet in de URL, want die komt in logbestanden) en bescherming tegen raden.
+  8f. Twee randgevallen bij geheugentekort (reviewbevindingen PR #39; besluit 2026-12-08: naar 1.3.0):
+     (a) raakt het geheugen op bij het melden, nadat het herstelpunt al is vastgelegd, en is dat de derde
+     keer op rij, dan krijgt een gelukte backup de status mislukt: de afhandeling moet de run dan als
+     klaar opslaan (niet alleen het tellen overslaan, anders kan hij blijven wachten); (b) raakt het
+     geheugen op terwijl de catalogus-lock wordt genomen, dan is het id nog niet bekend bij de
+     afhandeling en blijft de lock staan tot hij verloopt (300 s).
   **Later (uit te werken, geen versie)**
   9. **Zelfbediening voor gebruikers** (eigen bestanden terugzetten vanuit de Files-app). Eisen (besluit
      2026-12-01): een instelling op de beheerpagina, standaard **uit**; een gebruiker kan alleen
