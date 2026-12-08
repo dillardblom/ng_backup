@@ -37,10 +37,16 @@ final class Notifier implements INotifier {
 		$p = $notification->getSubjectParameters();
 		switch ($notification->getSubject()) {
 			case 'run_failed':
-				$notification->setParsedSubject($p['kind'] === 'restore'
-					? $l->t('Restore from %s failed', [$p['target']])
-					: $l->t('Backup to %s failed', [$p['target']]));
+				$notification->setParsedSubject(match ($p['kind']) {
+					'restore' => $l->t('Restore from %s failed', [$p['target']]),
+					'verify' => $l->t('The check of a restore point on %s could not be completed', [$p['target']]),
+					default => $l->t('Backup to %s failed', [$p['target']]),
+				});
 				$notification->setParsedMessage((string)($p['error'] ?? ''));
+				break;
+			case 'verify_problems':
+				$notification->setParsedSubject($l->t('The check of a restore point on %s found problems', [$p['target']]));
+				$notification->setParsedMessage($l->t('Some files in this restore point may not be restorable. Check another restore point as well, and the storage of this location. %s', [$p['error'] ?? '']));
 				break;
 			case 'run_warnings':
 				$notification->setParsedSubject($l->t('Backup to %1$s finished with warnings: %2$s unreadable, %3$s changed while being read', [$p['target'], $p['unreadable'], $p['changing']]));

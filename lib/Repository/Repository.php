@@ -25,6 +25,8 @@ use OCA\NgBackup\Crypto\StreamCipher;
  *
  * Files are read as streams and cut into blobs of BLOB_SIZE; only one blob and one pack are in
  * memory at a time. A blob that already exists (same keyed hash) is not stored again.
+ *
+ * @psalm-type VerifyState = array{phase:string, after:string, done:int, total:?int, gone:list<string>, bad:list<string>, examples:list<string>, stats:array{files:int, blobs:int, bytes:int, missing:int, failed:int, unreadable:int}}
  */
 final class Repository {
 	public const FORMAT = 1;
@@ -37,6 +39,9 @@ final class Repository {
 	private const DEFLATE_PROBE_SLICE = 32 * 1024;
 	/** Reads per blob in a deep verify before it is reported as unreadable (not corrupted). */
 	private const VERIFY_READ_ATTEMPTS = 3;
+	/** Blobs with problems that verifyStep() remembers, and files it names with them. */
+	private const VERIFY_BAD = 1000;
+	private const VERIFY_EXAMPLES = 20;
 	/** Largest read that loadBlobs() makes of blobs that follow each other in a pack. */
 	private const MERGED_READ_MAX = 16 * 1048576;
 
@@ -1474,6 +1479,225 @@ final class Repository {
 			}
 		}
 		return $stats;
+	}
+
+	/**
+	 * The state a check in steps starts with, see verifyStep().
+	 *
+	 * @return VerifyState
+	 */
+	public static function startVerify(): array {
+		return ['phase' => 'index', 'after' => '', 'done' => 0, 'total' => null, 'gone' => [], 'bad' => [], 'examples' => [],
+			'stats' => ['files' => 0, 'blobs' => 0, 'bytes' => 0, 'missing' => 0, 'failed' => 0, 'unreadable' => 0]];
+	}
+
+	/**
+	 * The checks of verify() in steps that can be taken by different processes, for background
+	 * jobs: $state (JSON, from startVerify() or the previous step) says where to go on. Goes
+	 * through the index files, then the packs, then with $deep the content of the packs, each in
+	 * the order of their names; so what was done is one name, and a blob in several files is
+	 * still read once. The phase is "done" at the end; "examples" then has files with problems.
+	 *
+	 * A step does at least one part (a lot of index files, a pack folder, a pack), also after
+	 * $deadline: reading the snapshot again does not count, or a short step would never get on.
+	 *
+	 * @param VerifyState $state
+	 * @param ?callable():bool $interrupted asked after each part; true ends the step
+	 * @return VerifyState
+	 * @throws BackendException when the location cannot be reached: take the step again later
+	 */
+	public function verifyStep(string $snapshotId, bool $deep, array $state, float $deadline, ?callable $interrupted = null): array {
+		$stop = static function () use (&$deadline, $interrupted): bool {
+			return microtime(true) >= $deadline || ($interrupted !== null && $interrupted());
+		};
+		if ($state['phase'] === 'index') {
+			$r = $this->index->recheck($state['after'], $stop);
+			$state = array_merge($state, ['after' => $r['after'], 'done' => $r['done'], 'total' => $r['total']]);
+			if (!$r['finished']) {
+				return $state;
+			}
+			$this->index->load(); // from the cache, which now has what was just authenticated
+			$state = array_merge($state, ['phase' => 'packs', 'after' => '', 'done' => 0, 'total' => null]);
+			if ($stop()) {
+				return $state;
+			}
+		}
+		$reading = microtime(true);
+		$used = [];
+		$files = 0;
+		foreach ($this->blobsOf($snapshotId) as $what => $ids) {
+			$files += $what === 'database' || str_starts_with($what, 'database ') ? 0 : 1;
+			foreach ($ids as $id) {
+				$used[$id] = true;
+			}
+		}
+		$packs = $this->index->packsOf($used);
+		$deadline += microtime(true) - $reading;
+		if ($state['phase'] === 'packs') {
+			if ($state['total'] === null) {
+				$state['total'] = count($packs);
+				$state['stats']['files'] = $files;
+				foreach ($used as $id => $_) {
+					if (!$this->index->has($id)) {
+						self::recordBad($state, 'missing', [$id]);
+					}
+				}
+			}
+			$list = $this->index->packCount() > $this->listPacksAbove;
+			/** @var array<array-key, list<string>> $folders "10" as a key is an int */
+			$folders = [];
+			foreach ($packs as $pack) {
+				if (strcmp(substr($pack, 0, 2), $state['after']) > 0) {
+					$folders[substr($pack, 0, 2)][] = $pack;
+				}
+			}
+			foreach ($folders as $dir => $inFolder) {
+				$dir = (string)$dir;
+				$absent = array_values(array_filter($this->notListed($dir, $inFolder, $list),
+					fn (string $pack): bool => !$this->backend->exists('packs/' . $dir . '/' . $pack)));
+				if ($absent !== []) {
+					$this->requireLocation();
+					$state['gone'] = [...$state['gone'], ...$absent];
+					foreach ($this->index->usedIn(array_flip($absent), $used) as $ids) {
+						self::recordBad($state, 'missing', $ids);
+					}
+				}
+				$state['after'] = $dir;
+				$state['done'] += count($inFolder);
+				if ($dir !== (string)array_key_last($folders) && $stop()) {
+					return $state;
+				}
+			}
+			$state['stats']['blobs'] = count($used) - $state['stats']['missing'];
+			$state = array_merge($state, $deep
+				? ['phase' => 'data', 'after' => '', 'done' => 0, 'total' => count($packs)]
+				: ['phase' => 'finish']);
+			if ($stop()) {
+				return $state;
+			}
+		}
+		if ($state['phase'] === 'data') {
+			$gone = array_flip($state['gone']);
+			$todo = array_values(array_filter($packs, static fn (string $pack): bool => strcmp($pack, $state['after']) > 0));
+			$state['total'] = count($packs);
+			$state['done'] = count($packs) - count($todo);
+			foreach (array_chunk($todo, 64) as $lot) {
+				$blobs = $this->index->usedIn(array_flip($lot), $used);
+				foreach ($lot as $pack) {
+					if (!isset($gone[$pack])) {
+						$this->verifyPack($pack, $blobs[$pack] ?? [], $state);
+					}
+					$state['after'] = $pack;
+					$state['done']++;
+					if ($state['done'] < $state['total'] && $stop()) {
+						return $state;
+					}
+				}
+			}
+			$state['phase'] = 'finish';
+		}
+		if ($state['bad'] !== []) {
+			$bad = array_flip($state['bad']);
+			foreach ($this->blobsOf($snapshotId) as $what => $ids) {
+				foreach ($ids as $id) {
+					if (isset($bad[$id])) {
+						$state['examples'][] = $what;
+						break;
+					}
+				}
+				if (count($state['examples']) >= self::VERIFY_EXAMPLES) {
+					break;
+				}
+			}
+		}
+		$state['phase'] = 'done';
+		return $state;
+	}
+
+	/**
+	 * What a snapshot holds, with the blobs of each: its files by path, and "database <table>". A
+	 * database dump whose list of tables is gone is "database", with the path of that list as a
+	 * blob that does not exist.
+	 *
+	 * @return \Generator<string, list<string>>
+	 */
+	private function blobsOf(string $snapshotId): \Generator {
+		foreach ($this->streamEntries($snapshotId) as $entry) {
+			yield $entry['p'] => $entry['b'];
+		}
+		$db = ($this->lastMeta[$snapshotId] ?? $this->snapshotMeta($snapshotId))['db'] ?? null;
+		if (!is_string($db)) {
+			return;
+		}
+		if (!$this->backend->exists($db)) {
+			$this->requireLocation();
+			yield 'database' => [$db];
+			return;
+		}
+		foreach (json_decode($this->getObject($db), true, 512, JSON_THROW_ON_ERROR)['tables'] as $table => $info) {
+			yield 'database ' . $table => $info['blobs'];
+		}
+	}
+
+	/**
+	 * Those of $packs that a listing of their folder does not show; all of them without a listing.
+	 *
+	 * @param list<string> $packs
+	 * @return list<string>
+	 */
+	private function notListed(string $dir, array $packs, bool $list): array {
+		if (!$list) {
+			return $packs;
+		}
+		try {
+			$present = array_flip(array_map('basename', $this->backend->listFiles('packs/' . $dir)));
+		} catch (BackendException) {
+			return $packs;
+		}
+		return array_values(array_filter($packs, static fn (string $pack): bool => !isset($present[$pack])));
+	}
+
+	/**
+	 * @param list<string> $ids the blobs of this pack to read
+	 * @param VerifyState $state
+	 */
+	private function verifyPack(string $pack, array $ids, array &$state): void {
+		$at = [];
+		foreach ($ids as $id) {
+			$at[$id] = $this->index->get($id)[1];
+		}
+		asort($at);
+		$stats = ['blobsChecked' => 0, 'bytesChecked' => 0, 'missing' => [], 'failed' => [], 'unreadable' => [], 'readError' => ''];
+		$present = [$pack => true];
+		foreach (array_keys($at) as $id) {
+			$unreadable = count($stats['unreadable']);
+			$this->verifyBlob($id, true, $stats, $present);
+			if ($unreadable === 0 && $stats['unreadable'] !== []) {
+				$this->requireLocation(); // the connection, or this pack?
+			}
+		}
+		$state['stats']['bytes'] += $stats['bytesChecked'];
+		self::recordBad($state, 'failed', $stats['failed']);
+		self::recordBad($state, 'unreadable', $stats['unreadable']);
+	}
+
+	/** @throws BackendException when the location does not show the repository's config, which is always there */
+	private function requireLocation(): void {
+		if (!$this->backend->exists('config')) {
+			throw new BackendException('The location cannot be read at the moment');
+		}
+	}
+
+	/**
+	 * Counted in all; the ids of the first VERIFY_BAD are kept, to name files with problems.
+	 *
+	 * @param VerifyState $state
+	 * @param 'missing'|'failed'|'unreadable' $kind
+	 * @param list<string> $ids
+	 */
+	private static function recordBad(array &$state, string $kind, array $ids): void {
+		$state['stats'][$kind] += count($ids);
+		$state['bad'] = [...$state['bad'], ...array_slice($ids, 0, max(0, self::VERIFY_BAD - count($state['bad'])))];
 	}
 
 	/**

@@ -89,6 +89,16 @@ Locations are backed up one after the other.
 
 ## 4. Check the backup regularly
 
+In the web interface: **Verify** next to a backup checks that all its data is on the location;
+**Verify deep** also downloads and decrypts all of it, which can take hours and may cost traffic. The
+check runs in the background and waits while a backup runs. The weekly cleanup waits for a check in
+turn. The result is in the list of runs; administrators get a notification when there are problems.
+
+For a quick check of the newest restore point every week, choose **Edit** next to the location and
+turn it on there.
+
+With occ, in one go and with progress on the screen:
+
 ```
 occ backup:verify offsite <snapshot>          # shallow: all blocks are present
 occ backup:verify offsite <snapshot> --deep   # also downloads and decrypts every block
@@ -356,6 +366,6 @@ removed without changing anything.
 - [ ] Key created, passphrase stored off-server, recovery kit stored off-server
 - [ ] Location added; `backup:status` shows it reachable
 - [ ] First backup done and listed in `backup:list`
-- [ ] `backup:verify --deep` succeeds
+- [ ] **Verify deep** (or `backup:verify --deep`) succeeds
 - [ ] One file restore tested (`new-folder`)
 - [ ] Disaster recovery tested on a second, fresh installation (or in a test environment)

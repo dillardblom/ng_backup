@@ -602,6 +602,12 @@ final class TargetService {
 		return $target->getBackend() === 'amazons3';
 	}
 
+	/** The weekly quick check of the newest restore point (VerifyRunService::startScheduled()). */
+	public function setVerifyWeekly(Target $target, bool $weekly): Target {
+		$target->setVerifyWeekly($weekly);
+		return $this->mapper->update($target);
+	}
+
 	public function setAppendOnly(Target $target, bool $appendOnly): Target {
 		$target->setAppendOnly($appendOnly);
 		return $this->mapper->update($target);

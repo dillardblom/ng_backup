@@ -89,13 +89,14 @@ final class BackupJob extends TimedJob {
 
 	/**
 	 * Once a week, apply the retention policy to non-append-only locations: from Sunday on, at the
-	 * first moment no backup is running, so a long Sunday backup only delays it instead of skipping
-	 * the week.
+	 * first moment no backup or check is running, so a long Sunday backup only delays it instead of
+	 * skipping the week.
 	 */
 	private function weeklyPrune(): void {
 		$lastWeek = $this->appConfig->getValueString(Application::APP_ID, 'last_prune_week', '');
 		$due = date('N') === '7' ? date('o-W') : date('o-W', (int)strtotime('last sunday'));
-		if (strcmp($lastWeek, $due) >= 0 || $this->runs->findRunning(null, BackupService::KIND_FULL) !== []) {
+		if (strcmp($lastWeek, $due) >= 0 || $this->runs->findRunning(null, BackupService::KIND_FULL) !== []
+			|| $this->runs->findRunning(null, \OCA\NgBackup\Service\VerifyRunService::KIND) !== []) {
 			return;
 		}
 		foreach ($this->targets->list() as $t) {

@@ -13,6 +13,14 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
 
 ## [1.3.0] - unreleased
 
+### Added
+- Check a restore point from the web interface, without `occ`: **Verify** (is all its data on the
+  location) and **Verify deep** (also download and decrypt all of it) next to each backup. A check
+  runs in the background, in steps that go on after an interruption, and waits while a backup runs.
+  When it finds problems it names files that are affected, and administrators get a notification.
+- A weekly quick check of the newest restore point, per location (**Edit** next to the location);
+  off by default.
+
 ### Fixed
 - Two `occ backup:restore:db --tables` that started at almost the same moment could switch maintenance
   mode off for each other. Now one runs at a time; a second one stops before it changes anything.

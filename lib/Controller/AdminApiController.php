@@ -17,6 +17,7 @@ use OCA\NgBackup\Service\BackupService;
 use OCA\NgBackup\Service\KeyService;
 use OCA\NgBackup\Service\RestoreService;
 use OCA\NgBackup\Service\TargetService;
+use OCA\NgBackup\Service\VerifyRunService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
@@ -50,6 +51,7 @@ final class AdminApiController extends Controller {
 		private \OCA\NgBackup\Service\Schedule $schedule,
 		private \OCA\NgBackup\Service\HeavyJobPause $heavyJobs,
 		private \OCA\NgBackup\Service\CronHealth $cron,
+		private VerifyRunService $verify,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -62,10 +64,14 @@ final class AdminApiController extends Controller {
 				'repositoryId' => $t->getRepositoryId(), 'createdAt' => $t->getCreatedAt(), 'appendOnly' => (bool)$t->getAppendOnly(),
 				'maxBytes' => $t->getMaxBytes(), 'storedBytes' => $this->alerts->lastStoredBytes($t),
 				'schedule' => (string)$t->getSchedule(), 'scheduleZone' => $this->schedule->zoneOr($t->getScheduleZone()),
-				'hostKeys' => $this->hostKeyCount($t), 'uploads' => $t->uploadsAtOnce(), 'uploadsAhead' => $this->targets->canUploadAhead($t)];
+				'hostKeys' => $this->hostKeyCount($t), 'uploads' => $t->uploadsAtOnce(), 'uploadsAhead' => $this->targets->canUploadAhead($t),
+				'verifyWeekly' => (bool)$t->getVerifyWeekly()];
 		}
 		$shown = $this->runs->findShown($allRuns ? null : time() - \OCA\NgBackup\Command\Status::RECENT_DAYS * 86400);
-		$queued = array_flip(array_map(static fn (Run $r): int => $r->getId(), array_slice($this->backups->runsInTurn(), 1)));
+		$inTurn = $this->backups->runsInTurn();
+		// Checks wait for all backups, and for each other.
+		$checks = array_slice($this->runs->findRunning(null, VerifyRunService::KIND), $inTurn === [] ? 1 : 0);
+		$queued = array_flip(array_map(static fn (Run $r): int => $r->getId(), [...array_slice($inTurn, 1), ...$checks]));
 		$runs = array_map(fn (Run $r) => $this->runJson($r) + ['queued' => isset($queued[$r->getId()])], $shown);
 		return new JSONResponse([
 			'key' => ['initialized' => $this->keys->isInitialized(), 'fingerprint' => $this->keys->fingerprint(),
@@ -94,7 +100,7 @@ final class AdminApiController extends Controller {
 	private const TRASH_PAGE_SECONDS = 5.0;
 
 	/**
-	 * Move running backups forward from the open admin page, when background jobs do not run on a
+	 * Move running backups and checks forward from the open admin page, when background jobs do not run on a
 	 * working system cron (#13). The page calls this while a backup runs, so "Back up now" works
 	 * without cron as long as the page stays open; scheduled backups still need cron. With a
 	 * working system cron this does nothing: the background job does the work.
@@ -117,6 +123,7 @@ final class AdminApiController extends Controller {
 				break; // not finished: the next one waits for its turn
 			}
 		}
+		$this->verify->work($deadline);
 		return new JSONResponse(['stepped' => $stepped]);
 	}
 
@@ -358,6 +365,31 @@ final class AdminApiController extends Controller {
 		return new JSONResponse($this->runJson($run));
 	}
 
+	/** Check a restore point in the background: quick, or with $deep also the content of all its data. */
+	public function startVerify(int $targetId, string $snapshotId, bool $deep = false): JSONResponse {
+		try {
+			return new JSONResponse($this->runJson($this->verify->start($this->targets->get((string)$targetId), $snapshotId, $deep)));
+		} catch (\OCP\AppFramework\Db\DoesNotExistException) {
+			return new JSONResponse(['error' => 'No such restore point'], Http::STATUS_NOT_FOUND);
+		} catch (\Throwable $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
+	}
+
+	public function cancelVerify(int $id): JSONResponse {
+		try {
+			return new JSONResponse($this->runJson($this->verify->cancel($id)));
+		} catch (\Throwable $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
+	}
+
+	/** The weekly quick check of the newest restore point. */
+	public function setTargetVerify(int $id, bool $weekly): JSONResponse {
+		$t = $this->targets->setVerifyWeekly($this->targets->get((string)$id), $weekly);
+		return new JSONResponse(['verifyWeekly' => (bool)$t->getVerifyWeekly()]);
+	}
+
 	/** @param string $timezone the administrator's zone (the browser's); empty: the default one */
 	public function setTargetSchedule(int $id, string $schedule, string $timezone = ''): JSONResponse {
 		try {
@@ -454,7 +486,8 @@ final class AdminApiController extends Controller {
 		return ['id' => $r->getId(), 'targetId' => $r->getTargetId(), 'kind' => $r->getKind(), 'status' => $r->getStatus(),
 			'phase' => $r->getPhase(), 'snapshotId' => $r->getSnapshotId(), 'snapshot' => $snapshot, 'startedAt' => $r->getStartedAt(),
 			'updatedAt' => $r->getUpdatedAt(), 'finishedAt' => $r->getFinishedAt(), 'error' => $r->getError(),
-			'stats' => json_decode($r->getStats() ?? 'null', true), 'progress' => \OCA\NgBackup\Job\BackupRun::progressOf($r),
-			'waitingFor' => $r->getKind() === BackupService::KIND_FULL ? \OCA\NgBackup\Service\CronHealth::waitingFor($r) : null];
+			'stats' => json_decode($r->getStats() ?? 'null', true), 'deep' => VerifyRunService::isDeep($r),
+			'progress' => $r->getKind() === VerifyRunService::KIND ? VerifyRunService::progressOf($r) : \OCA\NgBackup\Job\BackupRun::progressOf($r),
+			'waitingFor' => in_array($r->getKind(), [BackupService::KIND_FULL, VerifyRunService::KIND], true) ? \OCA\NgBackup\Service\CronHealth::waitingFor($r) : null];
 	}
 }

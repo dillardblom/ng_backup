@@ -199,6 +199,31 @@ ok "without system cron: warning in backup:status and the API, backup finished b
 # The Bin reads in parts, as the page does (what is in the parts: CatalogTest)
 api "$API/targets/$TID/trash" | php -r '$p = json_decode(stream_get_contents(STDIN), true); exit(is_int($p["total"] ?? null) && is_array($p["items"] ?? null) && count($p["items"]) <= $p["total"] ? 0 : 1);' || fail "the Bin API does not give a total and items"
 ok "the Bin API reads in parts, with a total"
+
+# Checks from the web interface, moved forward by the page as well: the run ends as $1, with $2 in its error.
+runfield() { api "$API/status" | php -r '$s = json_decode(stream_get_contents(STDIN), true); foreach ($s["runs"] as $r) { if ($r["id"] == $argv[1]) { echo $r[$argv[2]]; } }' "$1" "$2"; }
+verify() { api -X POST -d "{\"targetId\": $TID, \"snapshotId\": \"$VSNAP\", \"deep\": $1}" "$API/verifies" | php -r 'echo json_decode(stream_get_contents(STDIN), true)["id"];'; }
+ticks() { for i in $(seq 1 60); do api -X POST "$API/tick" >/dev/null || fail "tick"; [ "$(runfield "$1" status)" = running ] || break; done; }
+VSNAP=$(runfield "$RUN" snapshotId)
+for DEEP in false true; do
+  V=$(verify $DEEP) || fail "start a check (deep: $DEEP)"
+  ticks "$V"
+  [ "$(runfield "$V" status)" = done ] || fail "the check (deep: $DEEP) ended as '$(runfield "$V" status)': $(runfield "$V" error)"
+done
+V=$(verify true) || fail "start a check to stop"
+verify false >/dev/null 2>&1 && [ "$(api "$API/status" | php -r 'echo count(array_filter(json_decode(stream_get_contents(STDIN), true)["runs"], fn ($r) => $r["status"] === "running"));')" != 1 ] && fail "two checks of one location"
+occ backup:prune ci >/dev/null 2>&1 && fail "a cleanup during a check"
+api -X DELETE "$API/verifies/$V" >/dev/null || fail "stop a check"
+[ "$(runfield "$V" status)" = cancelled ] || fail "the stopped check is '$(runfield "$V" status)'"
+# The weekly check, by its background job; the runs above count for this week, so on ci only after they are older.
+VJOB=$(occ background-job:list --class='OCA\NgBackup\BackgroundJob\VerifyJob' --output=json | php -r 'echo json_decode(stream_get_contents(STDIN), true)[0]["id"];')
+[ -n "$VJOB" ] || fail "the background job for checks is not registered"
+api -X PUT -d '{"weekly": true}' "$API/targets/$TID/verify" | grep true >/dev/null || fail "turn on the weekly check"
+BEFORE=$(occ backup:status | grep -c ' verify ')
+occ background-job:execute "$VJOB" --force-execute >/dev/null || fail "run the background job for checks"
+[ "$(occ backup:status | grep -c ' verify ')" = "$BEFORE" ] || fail "the weekly check started twice in a week"
+api -X PUT -d '{"weekly": false}' "$API/targets/$TID/verify" >/dev/null || fail "turn off the weekly check"
+ok "checks through the API: quick and deep, stopped, no cleanup meanwhile, at most one a week"
 # Locations are backed up one after the other: the second one started is queued until the first is done.
 for L in 2 3; do
   $X sh -c "mkdir -p /tmp/ngb-rt-target$L"
@@ -271,6 +296,21 @@ sleep 65
 job
 occ backup:list ci2 | grep " scheduled " >/dev/null || fail "the scheduled moment started no backup"
 [ "$(occ backup:list ci3 | grep -c ' scheduled ')" = 0 ] || fail "a location that is off was backed up"
+# The weekly check of a location that was not checked yet; then the same with a pack that is gone.
+ID2=${IDS%% *}
+api -X PUT -d '{"weekly": true}' "$API/targets/$ID2/verify" >/dev/null || fail "turn on the weekly check of ci2"
+occ background-job:execute "$VJOB" --force-execute >/dev/null || fail "run the weekly check"
+occ backup:status | grep ' ci2 ' | grep ' verify ' | grep ' done ' >/dev/null || fail "the weekly check did not run"
+PACKS=$($X sh -c 'find /tmp/ngb-rt-target2 -path "*/packs/*" -type f')
+for P in $PACKS; do $X mv "$P" "$P.away"; done
+TID=$ID2; VSNAP=$(api "$API/targets/$ID2/snapshots" | php -r 'echo json_decode(stream_get_contents(STDIN), true)[0]["id"];')
+V=$(verify false) || fail "start a check of ci2"
+occ background-job:execute "$VJOB" --force-execute >/dev/null
+[ "$(runfield "$V" status)" = failed ] || fail "a check without the packs ended as '$(runfield "$V" status)'"
+runfield "$V" error | grep "missing. In: " >/dev/null || fail "the check does not name files: $(runfield "$V" error)"
+api "http://localhost/ocs/v2.php/apps/notifications/api/v2/notifications?format=json" | grep "found problems" >/dev/null || fail "no notification about the problems"
+for P in $PACKS; do $X mv "$P.away" "$P"; done
+ok "weekly check by the background job; missing data found, with the files and a notification"
 job
 [ "$(occ backup:list ci2 | grep -c ' scheduled ')" = 1 ] || fail "one moment started more than one backup"
 occ backup:target:schedule ci2 nonsense >/dev/null 2>&1 && fail "a bad schedule was accepted"

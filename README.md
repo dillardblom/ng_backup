@@ -312,8 +312,8 @@ a 👍 on its issue helps decide what comes first.
 - Restoring the deleted files and older versions of a Team folder.
 - Selecting several files and folders in a folder and restoring them in one go.
 - Checking a backup from the web interface: buttons for the quick check and the deep check (downloads
-  and decrypts everything), and the quick check on a schedule per location. Now only with
-  `occ backup:verify`.
+  and decrypts everything), and a weekly quick check per location. Built, not released yet; in
+  released versions only with `occ backup:verify`.
 - A read-only status address for monitoring tools, with a key of its own, off by default: the last
   backup per location, its size and whether it succeeded, and one overall status.
 - Faster SMB locations: larger blocks, and reading ahead during a restore.

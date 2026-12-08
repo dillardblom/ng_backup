@@ -616,6 +616,10 @@ in README "Known limitations":
      Bij het bouwen: als achtergrondjob in stappen die na een onderbreking verdergaan (nu loopt een
      controle in één keer door), niet tegelijk met een backup; voortgang en uitslag op de pagina, een
      melding aan de beheerders bij problemen. Voorstel: periodiek = wekelijks, het nieuwste herstelpunt.
+     **Gebouwd 2026-12-08** (`VerifyRunService`, `VerifyJob`, `Repository::verifyStep()`): per pack op
+     naam, zodat één naam onthoudt waar de controle is; een eigen job, zodat een afgebroken controle geen
+     backup ophoudt; wijkt binnen seconden voor een backup; de wekelijkse opruiming wacht op een controle.
+     Wekelijkse controle standaard uit. `occ backup:verify` blijft in één keer.
   8e. Status voor monitoring (besluit 2026-12-08): een gedocumenteerd adres, alleen lezen, met een eigen
      sleutel. Aanzetten, sleutel maken en intrekken op de Settings-pagina (dus ook zonder `occ`);
      standaard uit. Bewust weinig gegevens, zodat het adres niet te veel lekt: per locatie de naam, de

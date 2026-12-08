@@ -115,7 +115,7 @@ final class PruneService {
 		}
 		if ($this->runs->findRunning($target->getId()) !== []) {
 			$this->leases->release($lease);
-			throw new \RuntimeException('A backup or restore of ' . $target->getName() . ' is running; try again later');
+			throw new \RuntimeException('A backup, restore or check of ' . $target->getName() . ' is running; try again later');
 		}
 		return $lease;
 	}

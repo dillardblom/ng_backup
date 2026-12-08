@@ -24,8 +24,8 @@ All-in-One and hosted Nextcloud.
   MySQL/MariaDB, SQLite).
 - Runs in short steps from the background jobs, so a server or container restart does not lose a
   running backup.
-- Daily schedule, retention policy, and `occ backup:verify` (optionally `--deep`) to check that a
-  backup can be read.
+- Daily schedule, retention policy, and checks that a backup is complete and can be read: from the
+  admin page, weekly, or with `occ backup:verify`.
 
 **Safe**
 - Up to three passphrases plus a recovery kit; the passphrase is the actual key.
@@ -67,6 +67,7 @@ you need help with restoring a backup after a crash.]]></description>
     </dependencies>
     <background-jobs>
         <job>OCA\NgBackup\BackgroundJob\BackupJob</job>
+        <job>OCA\NgBackup\BackgroundJob\VerifyJob</job>
     </background-jobs>
     <commands>
         <command>OCA\NgBackup\Command\KeyInit</command>

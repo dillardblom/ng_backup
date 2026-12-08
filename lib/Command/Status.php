@@ -13,6 +13,7 @@ use OCA\NgBackup\Service\CronHealth;
 use OCA\NgBackup\Service\KeyService;
 use OCA\NgBackup\Service\Schedule;
 use OCA\NgBackup\Service\TargetService;
+use OCA\NgBackup\Service\VerifyRunService;
 use OCA\NgBackup\Service\VerifyService;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Helper\Table;
@@ -76,7 +77,7 @@ final class Status extends Command {
 		$queued = array_map(static fn (\OCA\NgBackup\Db\Run $r): int => $r->getId(), array_slice($this->backups->runsInTurn(), 1));
 		foreach ($shown as $r) {
 			$s = json_decode($r->getStats() ?? '{}', true)['files'] ?? [];
-			$rows[] = [$r->getId(), $names[$r->getTargetId()] ?? '#' . $r->getTargetId(), $r->getKind(),
+			$rows[] = [$r->getId(), $names[$r->getTargetId()] ?? '#' . $r->getTargetId(), $r->getKind() . (VerifyRunService::isDeep($r) ? ' deep' : ''),
 				in_array($r->getId(), $queued, true) ? 'queued' : ($r->getStatus() === 'running' ? self::runningStatus($r) : $r->getStatus()),
 				Format::time($r->getStartedAt(), $zone), $r->getFinishedAt() ? Format::duration($r->getFinishedAt() - $r->getStartedAt()) : '',
 				$s['files'] ?? '', isset($s['bytes']) ? self::size((int)$s['bytes']) : '',
@@ -110,7 +111,7 @@ final class Status extends Command {
 
 	/** " 47/183 tables" in the database phase, " 68%" or " ~68%" in the files phase; empty without a figure */
 	private static function percent(\OCA\NgBackup\Db\Run $r): string {
-		$p = \OCA\NgBackup\Job\BackupRun::progressOf($r);
+		$p = $r->getKind() === VerifyRunService::KIND ? VerifyRunService::progressOf($r) : \OCA\NgBackup\Job\BackupRun::progressOf($r);
 		if ($p === null) {
 			return '';
 		}
@@ -122,7 +123,7 @@ final class Status extends Command {
 
 	/** "running (db: 47/183 tables)", or "waiting for background jobs (last step 12 min ago)" */
 	private static function runningStatus(\OCA\NgBackup\Db\Run $r): string {
-		$waiting = $r->getKind() === \OCA\NgBackup\Service\BackupService::KIND_FULL ? CronHealth::waitingFor($r) : null;
+		$waiting = in_array($r->getKind(), [\OCA\NgBackup\Service\BackupService::KIND_FULL, VerifyRunService::KIND], true) ? CronHealth::waitingFor($r) : null;
 		if ($waiting !== null) {
 			return 'waiting for background jobs (' . $r->getPhase() . self::percent($r) . ', last step ' . CronHealth::ago($waiting) . ')';
 		}

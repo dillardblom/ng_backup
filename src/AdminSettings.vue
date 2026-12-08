@@ -112,7 +112,7 @@ async function refresh() {
 		error.value = e.message
 	}
 	// Poll while something runs, so progress shows up without reloading. Without a working
-	// system cron, each poll also lets a running backup take a short step (see tick()).
+	// system cron, each poll also lets a running backup or check take a short step (see tick()).
 	clearTimeout(timer)
 	if (status.value?.runs.some(r => r.status === 'running')) {
 		timer = setTimeout(tickAndRefresh, 4000)
@@ -120,7 +120,7 @@ async function refresh() {
 }
 
 async function tickAndRefresh() {
-	if (status.value && !status.value.cron.ok && status.value.runs.some(r => r.status === 'running' && r.kind === 'full')) {
+	if (status.value && !status.value.cron.ok && status.value.runs.some(r => r.status === 'running' && ['full', 'verify'].includes(r.kind))) {
 		try {
 			await api.tick()
 		} catch (e) {
