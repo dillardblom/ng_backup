@@ -39,7 +39,7 @@ class UploadsAheadTest extends TestCase {
 			$this->assertSame($uploads === 1 ? 0 : $uploads, $backend->maxInFlight, "uploads $uploads");
 			$this->assertSame($uploads === 1 ? 5 : 0, $backend->puts);
 			$this->assertSame([], $backend->indexBeforePack, 'an index written before its pack was uploaded');
-			$this->assertCount(5, $index->packs());
+			$this->assertSame(5, $index->packCount());
 			$this->assertSame(0, $backend->inFlight(), 'flush() waits for every upload');
 		}
 	}
@@ -60,7 +60,7 @@ class UploadsAheadTest extends TestCase {
 		$this->assertFalse($index->has('b'), 'the blobs of the failed pack must be stored again');
 		$this->assertTrue($index->has('c'), 'an upload that made it is kept');
 		$this->assertSame(0, $backend->inFlight());
-		$this->assertCount(2, $index->packs());
+		$this->assertSame(2, $index->packCount());
 	}
 
 	/** An error elsewhere in the backup, or a lower limit: what was started is waited for and indexed. */
@@ -73,7 +73,7 @@ class UploadsAheadTest extends TestCase {
 			$this->assertSame(2, $backend->inFlight());
 			$how === 'drain' ? $packs->drain() : $packs->setUploads(1);
 			$this->assertSame(0, $backend->inFlight(), $how);
-			$this->assertCount(2, $index->packs(), $how);
+			$this->assertSame(2, $index->packCount(), $how);
 		}
 	}
 

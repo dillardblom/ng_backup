@@ -6,7 +6,6 @@ namespace OCA\NgBackup\Tests\Unit\Repository;
 
 use OCA\NgBackup\Backend\LocalBackend;
 use OCA\NgBackup\Crypto\KeyRing;
-use OCA\NgBackup\Repository\IIndexCache;
 use OCA\NgBackup\Repository\Repository;
 use OCA\NgBackup\Tests\Unit\TempDirTrait;
 use PHPUnit\Framework\TestCase;
@@ -15,14 +14,7 @@ class IndexCacheTest extends TestCase {
 	use TempDirTrait;
 
 	public function testSecondOpenDownloadsNoIndexFiles(): void {
-		$cache = new class implements IIndexCache {
-			public array $data = [];
-			public function all(string $r): array { return $this->data[$r] ?? []; }
-			public function put(string $r, string $p, array $e): void { $this->data[$r][$p] = $e; }
-			public function remove(string $r, array $ps): void { foreach ($ps as $p) { unset($this->data[$r][$p]); } }
-			public function putMany(string $r, array $packs): void { foreach ($packs as $p => $e) { $this->put($r, (string)$p, $e); } }
-			public function replaceAll(string $r, array $packs): void { $this->data[$r] = []; $this->putMany($r, $packs); }
-		};
+		$cache = new ArrayIndexCache();
 		$src = $this->tempDir();
 		for ($i = 0; $i < 12; $i++) {
 			file_put_contents("$src/f$i", random_bytes(3 * 1048576));
@@ -74,20 +66,7 @@ class IndexCacheTest extends TestCase {
 
 	/** The database dump reads in a read-only transaction: a pack that fills up then must not write the cache yet. */
 	public function testHeldCacheWritesWaitForRelease(): void {
-		$cache = new class implements IIndexCache {
-			public array $data = [];
-			public bool $readOnly = false;
-			public function all(string $r): array { return $this->data[$r] ?? []; }
-			public function put(string $r, string $p, array $e): void {
-				if ($this->readOnly) {
-					throw new \RuntimeException('cannot execute INSERT in a read-only transaction');
-				}
-				$this->data[$r][$p] = $e;
-			}
-			public function remove(string $r, array $ps): void { foreach ($ps as $p) { unset($this->data[$r][$p]); } }
-			public function putMany(string $r, array $packs): void { foreach ($packs as $p => $e) { $this->put($r, (string)$p, $e); } }
-			public function replaceAll(string $r, array $packs): void { $this->data[$r] = []; $this->putMany($r, $packs); }
-		};
+		$cache = new ArrayIndexCache();
 		$backend = new LocalBackend($this->tempDir());
 		$keys = KeyRing::generate();
 		Repository::initWithKey($backend, $keys, $keys->wrap('pw'));
@@ -113,15 +92,7 @@ class IndexCacheTest extends TestCase {
 
 	/** After a check the cache holds every index file as it is, also a blob that is in two packs. */
 	public function testACheckCachesTheIndexFilesAsTheyAre(): void {
-		$cache = new class implements IIndexCache {
-			public array $data = [];
-			public int $replaced = 0;
-			public function all(string $r): array { return $this->data[$r] ?? []; }
-			public function put(string $r, string $p, array $e): void { $this->data[$r][$p] = $e; }
-			public function remove(string $r, array $ps): void { foreach ($ps as $p) { unset($this->data[$r][$p]); } }
-			public function putMany(string $r, array $packs): void { foreach ($packs as $p => $e) { $this->put($r, (string)$p, $e); } }
-			public function replaceAll(string $r, array $packs): void { $this->replaced++; $this->data[$r] = $packs; }
-		};
+		$cache = new ArrayIndexCache();
 		$backend = new LocalBackend($this->tempDir());
 		$cipher = new \OCA\NgBackup\Crypto\StreamCipher(KeyRing::generate());
 		$index = new \OCA\NgBackup\Repository\BlobIndex($backend, $cipher);

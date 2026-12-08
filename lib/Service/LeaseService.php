@@ -96,11 +96,11 @@ final class LeaseService {
 		};
 	}
 
-	/** Run $fn under a lease; $refresh() can be called during long work. */
+	/** Run $fn($refresh, $id) under a lease; $refresh() can be called during long work, $id is the lease. */
 	public function with(string $name, string $mode, int $ttl, callable $fn): mixed {
 		$id = $this->acquire($name, $mode, $ttl);
 		try {
-			$result = $fn(fn () => $this->refresh($id, $ttl));
+			$result = $fn(fn () => $this->refresh($id, $ttl), $id);
 		} catch (\Throwable $e) {
 			try {
 				$this->release($id);

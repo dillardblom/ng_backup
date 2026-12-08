@@ -11,6 +11,21 @@ Each heading starts with that `<version>`, once: the app store shows a release t
 whose heading starts with its `x.y.z` and ignores anything after it, so `## [1.0.0-rc.6]` would be
 shown under 1.0.0. The git tag of a release candidate goes after the date.
 
+## [1.2.1] - 2026-12-08
+
+### Fixed
+- Scheduled backups of large installations could stay on "waiting for background jobs (commit, ...)"
+  (#38): the last step loaded the index of all stored blocks a second time, next to the first, and
+  reached PHP's memory limit. It now reads only the list of restore points again. The same goes for
+  the backup and restore of a single user.
+- The index takes much less memory, for backups, restores, checks and cleanups. In a test with
+  400,000 blocks (PHP 8.5), 1.2.0 ran out of memory in the last step of a backup with a limit of
+  512 MB; now the whole backup finishes with 160 MB. A check or cleanup read the index with 146 MB
+  instead of 356 MB.
+- A backup step that runs out of memory no longer leaves the backup waiting without an error: the
+  next cron run tries again, and after three times in a row the backup fails with a message that
+  names the memory limit, and the administrators are notified.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added
