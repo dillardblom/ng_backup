@@ -11,6 +11,16 @@ Each heading starts with that `<version>`, once: the app store shows a release t
 whose heading starts with its `x.y.z` and ignores anything after it, so `## [1.0.0-rc.6]` would be
 shown under 1.0.0. The git tag of a release candidate goes after the date.
 
+## [1.3.0] - unreleased
+
+### Fixed
+- Two `occ backup:restore:db --tables` that started at almost the same moment could switch maintenance
+  mode off for each other. Now one runs at a time; a second one stops before it changes anything.
+- A backup that ran out of memory while it reported on its result, with the restore point already
+  recorded, could show as failed. The result is now saved first.
+- A backup that ran out of memory just as it locked the list of restore points left that lock for
+  5 minutes.
+
 ## [1.2.1] - 2026-12-08
 
 ### Fixed

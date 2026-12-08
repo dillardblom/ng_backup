@@ -159,6 +159,17 @@ occ backup:restore:db ci "$SNAP" -t appconfig -w appid=NGBTEST --force | grep "0
 occ backup:restore:db ci "$SNAP" -t appconfig --force >/dev/null || fail "backup:restore:db of a whole table"
 occ backup:list ci | grep " second " >/dev/null || fail "NG Backup's own settings did not survive restoring oc_appconfig"
 occ status --output=json | grep '"maintenance":false' >/dev/null || fail "maintenance mode is still on after backup:restore:db"
+# One at a time on the installation: while another one holds the lock, nothing changes
+lease() { $X php -r 'define("OC_CONSOLE", 1); require "lib/base.php"; \OC_App::loadApps(); $l = \OCP\Server::get(\OCA\NgBackup\Service\LeaseService::class); if ($argv[1] === "take") { echo $l->acquire("ng_backup/restore-db", "x", 300); } else { $l->release($argv[1]); }' "$1"; }
+LEASE=$(lease take); [ -n "$LEASE" ] || fail "could not take the lock of backup:restore:db"
+occ config:app:set ngbtest flag --value=locked >/dev/null
+BUSY=$(occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest --force 2>&1) && fail "a second backup:restore:db ran next to another"
+echo "$BUSY" | grep "Another occ backup:restore:db" >/dev/null || fail "the second backup:restore:db does not say why it stopped: $BUSY"
+[ "$(occ config:app:get ngbtest flag)" = locked ] || fail "the refused backup:restore:db changed a row"
+occ status --output=json | grep '"maintenance":false' >/dev/null || fail "the refused backup:restore:db left maintenance mode on"
+lease "$LEASE"
+occ backup:restore:db ci "$SNAP" -t appconfig -w appid=ngbtest --force >/dev/null || fail "backup:restore:db after the other one finished"
+ok "one backup:restore:db at a time"
 ok "only the database: tables listed, one table to CSV, one row, one app and a whole table put back; own settings kept"
 # not grep -q: it stops reading at the first match, and occ, still writing, then fails (pipefail)
 occ backup:status | grep "started (" >/dev/null || fail "backup:status does not name the time zone"

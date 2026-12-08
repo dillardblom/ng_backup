@@ -601,6 +601,7 @@ in README "Known limitations":
      tegelijk starten de onderhoudsmodus voor elkaar uitzetten: de lock per locatie is gedeeld en houdt
      ze niet tegen. De kans is klein, want in onderhoudsmodus biedt `occ` de app-commando's niet aan,
      en elke restore is één transactie. Tabellen tonen en exporteren hoeven de lock niet.
+     **Gebouwd 2026-12-08** (lease van 15 minuten, ververst tijdens het werk).
   8c. Meerdere bestanden en mappen tegelijk terugzetten (besluit 2026-12-07): op de Restore-pagina
      selectievakjes in de geopende map, met "alles selecteren"; één modus en één run voor de hele
      selectie. Nu kan het per keer één bestand of één hele map. De selectie geldt binnen één map en
@@ -631,6 +632,8 @@ in README "Known limitations":
      klaar opslaan (niet alleen het tellen overslaan, anders kan hij blijven wachten); (b) raakt het
      geheugen op terwijl de catalogus-lock wordt genomen, dan is het id nog niet bekend bij de
      afhandeling en blijft de lock staan tot hij verloopt (300 s).
+     **Gebouwd 2026-12-08:** (a) eerst opslaan, dan melden; (b) het id staat vast vóór de lock bestaat.
+     Beide getest met een geforceerd geheugentekort.
   **Later (uit te werken, geen versie)**
   9. **Zelfbediening voor gebruikers** (eigen bestanden terugzetten vanuit de Files-app). Eisen (besluit
      2026-12-01): een instelling op de beheerpagina, standaard **uit**; een gebruiker kan alleen
