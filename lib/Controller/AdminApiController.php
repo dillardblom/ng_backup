@@ -52,6 +52,8 @@ final class AdminApiController extends Controller {
 		private \OCA\NgBackup\Service\HeavyJobPause $heavyJobs,
 		private \OCA\NgBackup\Service\CronHealth $cron,
 		private VerifyRunService $verify,
+		private \OCA\NgBackup\Service\MonitoringService $monitoring,
+		private \OCP\IURLGenerator $urls,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -86,7 +88,21 @@ final class AdminApiController extends Controller {
 			'recentDays' => \OCA\NgBackup\Command\Status::RECENT_DAYS,
 			'cron' => $this->cron->check(),
 			'heavyJobs' => $this->heavyJobs->status(),
+			'monitoring' => ['enabled' => $this->monitoring->enabled(), 'header' => MonitoringController::HEADER,
+				'url' => $this->urls->getAbsoluteURL('/ocs/v2.php/apps/ng_backup/api/v1/status?format=json')],
 		]);
+	}
+
+	/** The key for monitoring tools; in this answer only, as just its hash is stored. */
+	#[PasswordConfirmationRequired]
+	public function createMonitoringKey(): JSONResponse {
+		return new JSONResponse(['key' => $this->monitoring->createKey()]);
+	}
+
+	#[PasswordConfirmationRequired]
+	public function revokeMonitoringKey(): JSONResponse {
+		$this->monitoring->revokeKey();
+		return new JSONResponse([]);
 	}
 
 	public function setPauseHeavyJobs(bool $enabled): JSONResponse {

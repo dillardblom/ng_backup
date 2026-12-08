@@ -31,6 +31,8 @@ return [
 		['name' => 'AdminApi#startVerify', 'url' => '/api/verifies', 'verb' => 'POST'],
 		['name' => 'AdminApi#cancelVerify', 'url' => '/api/verifies/{id}', 'verb' => 'DELETE'],
 		['name' => 'AdminApi#setTargetVerify', 'url' => '/api/targets/{id}/verify', 'verb' => 'PUT'],
+		['name' => 'AdminApi#createMonitoringKey', 'url' => '/api/monitoring/key', 'verb' => 'POST'],
+		['name' => 'AdminApi#revokeMonitoringKey', 'url' => '/api/monitoring/key', 'verb' => 'DELETE'],
 		['name' => 'AdminApi#tick', 'url' => '/api/tick', 'verb' => 'POST'],
 		['name' => 'AdminApi#setPauseHeavyJobs', 'url' => '/api/settings/pause-heavy-jobs', 'verb' => 'PUT'],
 		['name' => 'AdminApi#setTargetSchedule', 'url' => '/api/targets/{id}/schedule', 'verb' => 'PUT'],
@@ -39,5 +41,8 @@ return [
 		['name' => 'AdminApi#setSnapshotPinned', 'url' => '/api/targets/{targetId}/snapshots/{snapshotId}/pin', 'verb' => 'PUT'],
 		['name' => 'AdminApi#browse', 'url' => '/api/targets/{targetId}/snapshots/{snapshotId}/browse', 'verb' => 'GET'],
 		['name' => 'AdminApi#startRestore', 'url' => '/api/restores', 'verb' => 'POST'],
+	],
+	'ocs' => [
+		['name' => 'Monitoring#status', 'url' => '/api/v1/status', 'verb' => 'GET'],
 	],
 ];

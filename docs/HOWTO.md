@@ -106,6 +106,30 @@ occ backup:verify offsite <snapshot> --deep   # also downloads and decrypts ever
 
 Run the deep check at least once after setting up a location, and after changing it.
 
+### Monitoring
+
+A monitoring tool can read whether the backups are in order. Under **Settings**, **Monitoring**, create
+a key; it is shown once. The tool sends it in a header:
+
+```
+curl -H "NGB-Token: <key>" "https://cloud.example.com/ocs/v2.php/apps/ng_backup/api/v1/status?format=json"
+```
+
+```
+{"ocs": {"meta": {...}, "data": {"status": "ok", "locations": [{"name": "offsite",
+  "lastSuccessfulBackup": "2026-12-08T01:12:40Z", "size": 1099511627776, "lastBackupSuccessful": true}]}}}
+```
+
+- `status` is `nok` when the last backup to a location failed, when a location has had no successful
+  backup since the scheduled moment before the last one (with a daily schedule: after about two days),
+  or when there is no location. A location without a schedule is only `nok` after a failed backup.
+- `size` is the size in bytes of the files in that backup. `lastBackupSuccessful` is `null` before the
+  first backup.
+- Without the right key the answer is 401, also when monitoring is off. Nextcloud slows down an address
+  that keeps trying wrong keys.
+
+The details of a failure are only in the administration settings. Revoke or replace the key there too.
+
 ## 5. Restore files and folders
 
 In the web interface, or with occ:

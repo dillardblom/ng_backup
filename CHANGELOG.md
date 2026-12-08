@@ -20,6 +20,9 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
   When it finds problems it names files that are affected, and administrators get a notification.
 - A weekly quick check of the newest restore point, per location (**Edit** next to the location);
   off by default.
+- A read-only status address for monitoring tools, with a key of its own, off until you create the key
+  under **Settings**: one overall status (`ok` or `nok`), and per location the last successful backup,
+  its size and whether the last backup succeeded.
 
 ### Fixed
 - Two `occ backup:restore:db --tables` that started at almost the same moment could switch maintenance

@@ -630,6 +630,10 @@ in README "Known limitations":
      Niet via de app serverinfo: die heeft (7.0.0, Nextcloud 35, bekeken 2026-12-08) geen mogelijkheid
      voor andere apps om gegevens toe te voegen. Wel dezelfde werkwijze: een OCS-adres met een sleutel in
      een header (niet in de URL, want die komt in logbestanden) en bescherming tegen raden.
+     **Gebouwd 2026-12-08** (`MonitoringService`, `MonitoringController`): alleen de hash van de sleutel
+     wordt bewaard. De grens voor "te oud" volgt het schema van de locatie in plaats van de vaste 2 dagen:
+     nok als er geen geslaagde backup is sinds het op één na laatste geplande moment (dagelijks: na
+     ongeveer 2 dagen). Een locatie zonder schema is alleen nok na een mislukte backup.
   8f. Twee randgevallen bij geheugentekort (reviewbevindingen PR #39; besluit 2026-12-08: naar 1.3.0):
      (a) raakt het geheugen op bij het melden, nadat het herstelpunt al is vastgelegd, en is dat de derde
      keer op rij, dan krijgt een gelukte backup de status mislukt: de afhandeling moet de run dan als

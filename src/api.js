@@ -40,6 +40,8 @@ export default {
 	startVerify: (targetId, snapshotId, deep) => call('post', '/verifies', { targetId, snapshotId, deep }),
 	cancelVerify: (id) => call('delete', `/verifies/${id}`),
 	setTargetVerify: (id, weekly) => call('put', `/targets/${id}/verify`, { weekly }),
+	createMonitoringKey: () => call('post', '/monitoring/key'),
+	revokeMonitoringKey: () => call('delete', '/monitoring/key'),
 	tick: () => call('post', '/tick'),
 	setPauseHeavyJobs: (enabled) => call('put', '/settings/pause-heavy-jobs', { enabled }),
 	setTargetSchedule: (id, schedule, timezone) => call('put', `/targets/${id}/schedule`, { schedule, timezone }),

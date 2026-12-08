@@ -315,7 +315,8 @@ a 👍 on its issue helps decide what comes first.
   and decrypts everything), and a weekly quick check per location. Built, not released yet; in
   released versions only with `occ backup:verify`.
 - A read-only status address for monitoring tools, with a key of its own, off by default: the last
-  backup per location, its size and whether it succeeded, and one overall status.
+  backup per location, its size and whether it succeeded, and one overall status. Built, not released
+  yet.
 - Faster SMB locations: larger blocks, and reading ahead during a restore.
 - A support button in the app: NG Backup stays open source and free to use; support is optional,
   through Nextcloud enterprise support or directly from Ensembia.

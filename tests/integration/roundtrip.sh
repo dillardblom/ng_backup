@@ -224,6 +224,19 @@ occ background-job:execute "$VJOB" --force-execute >/dev/null || fail "run the b
 [ "$(occ backup:status | grep -c ' verify ')" = "$BEFORE" ] || fail "the weekly check started twice in a week"
 api -X PUT -d '{"weekly": false}' "$API/targets/$TID/verify" >/dev/null || fail "turn off the weekly check"
 ok "checks through the API: quick and deep, stopped, no cleanup meanwhile, at most one a week"
+# The status for monitoring tools: closed without a key, few fields, closed again after revoking.
+MON=http://localhost/ocs/v2.php/apps/ng_backup/api/v1/status?format=json
+mon() { $X curl -s -o /tmp/ngb-rt-mon -w '%{http_code}' -H "NGB-Token: $1" "$MON"; }
+[ "$(mon "")" = 401 ] || fail "monitoring answers while it is off"
+# Creating and revoking ask for the password, which a login with the password in the request has given.
+KEY=$(api -X POST "$API/monitoring/key" | php -r 'echo json_decode(stream_get_contents(STDIN), true)["key"];') || fail "create a monitoring key"
+[ ${#KEY} = 48 ] || fail "no monitoring key"
+[ "$(mon "$KEY")" = 200 ] || fail "monitoring does not answer to its key"
+$X cat /tmp/ngb-rt-mon | php -r '$d = json_decode(stream_get_contents(STDIN), true)["ocs"]["data"]; $l = $d["locations"][0]; exit(array_keys($d) === ["status", "locations"] && $d["status"] === "ok" && array_keys($l) === ["name", "lastSuccessfulBackup", "size", "lastBackupSuccessful"] && $l["name"] === "ci" && $l["size"] > 0 && $l["lastBackupSuccessful"] === true ? 0 : 1);' || fail "monitoring status: $($X cat /tmp/ngb-rt-mon)"
+[ "$(mon "x$KEY")" = 401 ] || fail "monitoring answers to a wrong key"
+api -X DELETE "$API/monitoring/key" >/dev/null || fail "revoke the monitoring key"
+[ "$(mon "$KEY")" = 401 ] || fail "monitoring answers to a revoked key"
+ok "status for monitoring: only with the key, few fields, off after revoking"
 # Locations are backed up one after the other: the second one started is queued until the first is done.
 for L in 2 3; do
   $X sh -c "mkdir -p /tmp/ngb-rt-target$L"

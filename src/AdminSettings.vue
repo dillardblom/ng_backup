@@ -40,6 +40,7 @@
 			<template v-else-if="tab === 'settings'">
 				<KeySetup :status="status" @changed="refresh" />
 				<Locations v-if="status.key.everConfirmed" :status="status" @changed="refresh" />
+				<Monitoring v-if="status.key.everConfirmed" :status="status" @changed="refresh" />
 			</template>
 			<template v-else-if="status.key.everConfirmed">
 				<template v-if="status.targets.length">
@@ -65,6 +66,7 @@ import Backups from './components/Backups.vue'
 import Bin from './components/Bin.vue'
 import KeySetup from './components/KeySetup.vue'
 import Locations from './components/Locations.vue'
+import Monitoring from './components/Monitoring.vue'
 import RestoreBrowser from './components/RestoreBrowser.vue'
 
 const repoUrl = 'https://github.com/dillardblom/ng_backup'
