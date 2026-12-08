@@ -94,8 +94,9 @@ In the web interface: **Verify** next to a backup checks that all its data is on
 check runs in the background and waits while a backup runs. The weekly cleanup waits for a check in
 turn. The result is in the list of runs; administrators get a notification when there are problems.
 
-For a quick check of the newest restore point every week, choose **Edit** next to the location and
-turn it on there.
+NG Backup can also do the quick check of the newest restore point every week. This is off by default.
+Turn it on in the form when you add a location. For a location you already have, also one from before
+version 1.3.0, choose **Edit** next to the location and turn it on there.
 
 With occ, in one go and with progress on the screen:
 

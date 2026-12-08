@@ -1525,8 +1525,7 @@ final class Repository {
 		$reading = microtime(true);
 		$used = [];
 		$files = 0;
-		foreach ($this->blobsOf($snapshotId) as $what => $ids) {
-			$files += $what === 'database' || str_starts_with($what, 'database ') ? 0 : 1;
+		foreach ($this->blobsOf($snapshotId, $files) as $ids) {
 			foreach ($ids as $id) {
 				$used[$id] = true;
 			}
@@ -1557,7 +1556,9 @@ final class Repository {
 					fn (string $pack): bool => !$this->backend->exists('packs/' . $dir . '/' . $pack)));
 				if ($absent !== []) {
 					$this->requireLocation();
-					$state['gone'] = [...$state['gone'], ...$absent];
+					if ($deep) { // the data phase skips them
+						$state['gone'] = [...$state['gone'], ...$absent];
+					}
 					foreach ($this->index->usedIn(array_flip($absent), $used) as $ids) {
 						self::recordBad($state, 'missing', $ids);
 					}
@@ -1619,10 +1620,12 @@ final class Repository {
 	 * database dump whose list of tables is gone is "database", with the path of that list as a
 	 * blob that does not exist.
 	 *
+	 * @param int $files counts the files, without the database
 	 * @return \Generator<string, list<string>>
 	 */
-	private function blobsOf(string $snapshotId): \Generator {
+	private function blobsOf(string $snapshotId, int &$files = 0): \Generator {
 		foreach ($this->streamEntries($snapshotId) as $entry) {
+			$files++;
 			yield $entry['p'] => $entry['b'];
 		}
 		$db = ($this->lastMeta[$snapshotId] ?? $this->snapshotMeta($snapshotId))['db'] ?? null;

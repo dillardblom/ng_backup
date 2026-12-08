@@ -39,8 +39,9 @@ final class MonitoringService {
 	/** Make a new key, which replaces the one there is. Only its hash is stored: it is shown once. */
 	public function createKey(): string {
 		$key = $this->random->generate(48, ISecureRandom::CHAR_ALPHANUMERIC);
-		$this->appConfig->setValueString(Application::APP_ID, self::KEY_HASH, hash('sha256', $key), sensitive: true);
+		// Reported first: an error after the key is stored would replace the old key by one nobody saw.
 		$this->alerts->securityEvent('monitoring_key_created');
+		$this->appConfig->setValueString(Application::APP_ID, self::KEY_HASH, hash('sha256', $key), sensitive: true);
 		return $key;
 	}
 

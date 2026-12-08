@@ -30,6 +30,7 @@ final class Status extends Command {
 		private TargetService $targets,
 		private RunMapper $runs,
 		private VerifyService $verify,
+		private VerifyRunService $checks,
 		private Schedule $schedule,
 		private CronHealth $cron,
 		private \OCA\NgBackup\Service\BackupService $backups,
@@ -74,7 +75,7 @@ final class Status extends Command {
 		$rows = [];
 		$all = (bool)$input->getOption('all');
 		$shown = $this->runs->findShown($all ? null : time() - self::RECENT_DAYS * 86400);
-		$queued = array_map(static fn (\OCA\NgBackup\Db\Run $r): int => $r->getId(), array_slice($this->backups->runsInTurn(), 1));
+		$queued = array_map(static fn (\OCA\NgBackup\Db\Run $r): int => $r->getId(), [...array_slice($this->backups->runsInTurn(), 1), ...$this->checks->queued()]);
 		foreach ($shown as $r) {
 			$s = json_decode($r->getStats() ?? '{}', true)['files'] ?? [];
 			$rows[] = [$r->getId(), $names[$r->getTargetId()] ?? '#' . $r->getTargetId(), $r->getKind() . (VerifyRunService::isDeep($r) ? ' deep' : ''),

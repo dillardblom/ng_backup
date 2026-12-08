@@ -71,9 +71,7 @@ final class AdminApiController extends Controller {
 		}
 		$shown = $this->runs->findShown($allRuns ? null : time() - \OCA\NgBackup\Command\Status::RECENT_DAYS * 86400);
 		$inTurn = $this->backups->runsInTurn();
-		// Checks wait for all backups, and for each other.
-		$checks = array_slice($this->runs->findRunning(null, VerifyRunService::KIND), $inTurn === [] ? 1 : 0);
-		$queued = array_flip(array_map(static fn (Run $r): int => $r->getId(), [...array_slice($inTurn, 1), ...$checks]));
+		$queued = array_flip(array_map(static fn (Run $r): int => $r->getId(), [...array_slice($inTurn, 1), ...$this->verify->queued()]));
 		$runs = array_map(fn (Run $r) => $this->runJson($r) + ['queued' => isset($queued[$r->getId()])], $shown);
 		return new JSONResponse([
 			'key' => ['initialized' => $this->keys->isInitialized(), 'fingerprint' => $this->keys->fingerprint(),
@@ -243,11 +241,14 @@ final class AdminApiController extends Controller {
 	}
 
 	#[PasswordConfirmationRequired]
-	public function addTarget(string $name, string $backend, string $auth, array $options = [], string $path = 'ng_backup', ?float $maxGb = null, ?int $uploads = null): JSONResponse {
+	public function addTarget(string $name, string $backend, string $auth, array $options = [], string $path = 'ng_backup', ?float $maxGb = null, ?int $uploads = null, bool $verifyWeekly = false): JSONResponse {
 		try {
 			$r = $this->targets->add($name, $backend, $auth, $options, $path, uploads: $uploads);
 			if ($maxGb !== null && $maxGb > 0) {
 				$this->targets->setMaxBytes($r['target'], (int)round($maxGb * 1073741824));
+			}
+			if ($verifyWeekly) {
+				$this->targets->setVerifyWeekly($r['target'], true);
 			}
 		} catch (\Throwable $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);

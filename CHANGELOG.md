@@ -18,8 +18,9 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
   location) and **Verify deep** (also download and decrypt all of it) next to each backup. A check
   runs in the background, in steps that go on after an interruption, and waits while a backup runs.
   When it finds problems it names files that are affected, and administrators get a notification.
-- A weekly quick check of the newest restore point, per location (**Edit** next to the location);
-  off by default.
+- A weekly quick check of the newest restore point, per location. It is off by default: turn it on
+  when you add a location. **For locations you already have it stays off after the update**; turn it on
+  with **Edit** next to the location.
 - A read-only status address for monitoring tools, with a key of its own, off until you create the key
   under **Settings**: one overall status (`ok` or `nok`), and per location the last successful backup,
   its size and whether the last backup succeeded.

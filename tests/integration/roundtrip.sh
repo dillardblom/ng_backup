@@ -323,7 +323,15 @@ occ background-job:execute "$VJOB" --force-execute >/dev/null
 runfield "$V" error | grep "missing. In: " >/dev/null || fail "the check does not name files: $(runfield "$V" error)"
 api "http://localhost/ocs/v2.php/apps/notifications/api/v2/notifications?format=json" | grep "found problems" >/dev/null || fail "no notification about the problems"
 for P in $PACKS; do $X mv "$P.away" "$P"; done
-ok "weekly check by the background job; missing data found, with the files and a notification"
+# A location that is away for a while does not end a check, also not after more steps than may fail.
+V=$(verify false) || fail "start a check of ci2 again"
+$X mv /tmp/ngb-rt-target2 /tmp/ngb-rt-target2.away
+for i in 1 2 3 4; do occ background-job:execute "$VJOB" --force-execute >/dev/null; done
+[ "$(runfield "$V" status)" = running ] || fail "a check of a location that is away ended as '$(runfield "$V" status)': $(runfield "$V" error)"
+$X sh -c 'if [ -e /tmp/ngb-rt-target2 ]; then mv /tmp/ngb-rt-target2 /tmp/ngb-rt-target2.empty; fi; mv /tmp/ngb-rt-target2.away /tmp/ngb-rt-target2'
+occ background-job:execute "$VJOB" --force-execute >/dev/null
+[ "$(runfield "$V" status)" = done ] || fail "the check did not go on when the location was back: '$(runfield "$V" status)': $(runfield "$V" error)"
+ok "weekly check by the background job; missing data found, with the files and a notification; goes on after an outage"
 job
 [ "$(occ backup:list ci2 | grep -c ' scheduled ')" = 1 ] || fail "one moment started more than one backup"
 occ backup:target:schedule ci2 nonsense >/dev/null 2>&1 && fail "a bad schedule was accepted"

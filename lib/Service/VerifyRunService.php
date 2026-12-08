@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\NgBackup\Service;
 
+use OCA\NgBackup\Backend\BackendException;
 use OCA\NgBackup\Db\Run;
 use OCA\NgBackup\Db\RunMapper;
 use OCA\NgBackup\Db\SnapshotMapper;
@@ -27,10 +28,18 @@ final class VerifyRunService {
 	public const KIND = 'verify';
 	/** Steps in a row that may fail or be cut off before the run fails. */
 	private const ATTEMPTS = 3;
+	/** Seconds a location may be out of reach before the run fails: a check of hours must survive a short outage. */
+	private const UNREACHABLE_MAX = 3600;
+	/** Seconds before a scheduled check that could not be completed is started again. */
+	private const RETRY_AFTER = 86400;
 	/** Seconds between two looks in a step whether a backup started or the check was cancelled. */
 	private const LOOK_EVERY = 10;
 	/** The scheduled check, less an hour: the moment of the cron run must not move it a day each week. */
 	private const WEEK = 7 * 86400 - 3600;
+
+	/** The lease of the step in progress, for afterFatalError() */
+	private ?string $inStep = null;
+	private bool $registered = false;
 
 	public function __construct(
 		private TargetService $targets,
@@ -70,8 +79,8 @@ final class VerifyRunService {
 	/** Start the weekly quick check of the newest restore point, where it is on and due. */
 	public function startScheduled(): void {
 		foreach ($this->targets->list() as $target) {
-			if (!$target->getVerifyWeekly() || $this->runs->startedSince($target->getId(), self::KIND, time() - self::WEEK) !== []
-				|| $this->runs->findRunning($target->getId()) !== []) {
+			if (!$target->getVerifyWeekly() || $this->runs->findRunning($target->getId()) !== []
+				|| array_filter($this->runs->startedSince($target->getId(), self::KIND, time() - self::WEEK), self::countsForWeek(...)) !== []) {
 				continue;
 			}
 			$newest = $this->snapshots->latest($target->getId(), BackupService::KIND_FULL);
@@ -81,9 +90,25 @@ final class VerifyRunService {
 			try {
 				$this->start($target, $newest->getSnapshotId(), false);
 			} catch (\Throwable $e) {
-				$this->logger->warning('NG Backup: scheduled check of ' . $target->getName() . ' not started: ' . $e->getMessage());
+				// each minute while a restore or cleanup with occ holds the location: not a warning
+				$this->logger->info('NG Backup: scheduled check of ' . $target->getName() . ' not started: ' . $e->getMessage());
 			}
 		}
+	}
+
+	/** Whether no scheduled check is needed for a week after this one: not when it broke off, then a day. */
+	private static function countsForWeek(Run $run): bool {
+		$brokeOff = $run->getStatus() === Run::FAILED && isset(json_decode($run->getState(), true)['check']); // see doStep()
+		return !$brokeOff || $run->getStartedAt() > time() - self::RETRY_AFTER;
+	}
+
+	/**
+	 * The checks that wait: for all backups, and for each other.
+	 *
+	 * @return list<Run>
+	 */
+	public function queued(): array {
+		return array_slice($this->runs->findRunning(null, self::KIND), $this->backups->runsInTurn() === [] ? 1 : 0);
 	}
 
 	/** Move the check that is first in turn forward until $deadline, unless a backup runs. */
@@ -100,16 +125,36 @@ final class VerifyRunService {
 
 	/** Do one step until $deadline. Safe to call concurrently: a second caller returns at once. */
 	public function step(Run $run, float $deadline): Run {
+		if (!$this->registered) {
+			$this->registered = true;
+			register_shutdown_function($this->afterFatalError(...));
+		}
 		try {
 			$lease = $this->leases->acquire('run/' . $run->getId(), LeaseService::EXCLUSIVE, (int)min(3600.0, max(900.0, $deadline - microtime(true) + 600.0)));
 		} catch (LockedException) {
 			return $run;
 		}
+		$this->inStep = $lease;
 		try {
 			$run = $this->runs->find($run->getId()); // fresh state after taking the lease
 			return $run->getStatus() === Run::RUNNING && $run->getKind() === self::KIND ? $this->doStep($run, $deadline) : $run;
 		} finally {
+			$this->inStep = null;
 			$this->leases->release($lease);
+		}
+	}
+
+	/** Without this the next step would wait until the lease expires. Does nothing when no step was cut off. */
+	public function afterFatalError(): void {
+		$lease = $this->inStep;
+		$this->inStep = null;
+		if ($lease === null) {
+			return;
+		}
+		try {
+			$this->leases->releaseAfterFatalError($lease);
+		} catch (\Throwable $e) {
+			$this->logger->error('NG Backup: a check was cut off, and releasing its lock failed: ' . $e->getMessage(), ['exception' => $e]);
 		}
 	}
 
@@ -129,6 +174,7 @@ final class VerifyRunService {
 			return $this->runs->find($id); // cancelled just now
 		}
 		$loadedAt = $run->getUpdatedAt();
+		$repo = null;
 		try {
 			$opening = microtime(true);
 			$repo = $this->targets->repository($this->targets->get((string)$run->getTargetId()));
@@ -143,13 +189,20 @@ final class VerifyRunService {
 			});
 		} catch (\Throwable $e) {
 			$this->logger->warning('NG Backup check ' . $id . ', attempt ' . $attempt . ': ' . $e->getMessage(), ['exception' => $e]);
-			if ($attempt >= self::ATTEMPTS) {
+			if ($repo === null || $e instanceof BackendException) { // each kind of storage has its own errors on opening
+				$state['unreachableSince'] ??= time();
+				if (time() - $state['unreachableSince'] >= self::UNREACHABLE_MAX) {
+					return $this->fail($run, $e->getMessage());
+				}
+				unset($state['attempts']);
+				$run->setState(json_encode($state, JSON_THROW_ON_ERROR));
+			} elseif ($attempt >= self::ATTEMPTS) {
 				return $this->fail($run, $e->getMessage());
 			}
 			$run->setError($e->getMessage()); // shown while the next step tries again
 			return $this->runs->updateIfUnchanged($run, $loadedAt) ?? $this->runs->find($id);
 		}
-		unset($state['attempts']);
+		unset($state['attempts'], $state['unreachableSince']);
 		$check = $state['check'];
 		$run->setError(null);
 		$run->setPhase($check['phase']);

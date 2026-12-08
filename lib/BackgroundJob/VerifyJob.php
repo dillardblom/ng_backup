@@ -35,6 +35,7 @@ final class VerifyJob extends TimedJob {
 		$this->working = true;
 		register_shutdown_function(function (): void {
 			if ($this->working) {
+				$this->verify->afterFatalError(); // first: it rolls back an open transaction
 				@ini_set('memory_limit', (string)(memory_get_usage(true) + (64 << 20)));
 				$this->jobList->unlockJob($this);
 			}

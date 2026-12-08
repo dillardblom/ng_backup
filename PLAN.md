@@ -602,6 +602,10 @@ in README "Known limitations":
      ze niet tegen. De kans is klein, want in onderhoudsmodus biedt `occ` de app-commando's niet aan,
      en elke restore is één transactie. Tabellen tonen en exporteren hoeven de lock niet.
      **Gebouwd 2026-12-08** (lease van 15 minuten, ververst tijdens het werk).
+     Blijft over (reviewbevinding 2026-12-08, zeldzaam): het verversen gebeurt binnen de transactie. Duurt
+     die langer dan 15 minuten en wordt hij teruggedraaid, dan kan een tweede restore die al wacht de lock
+     krijgen vlak voordat de eerste de onderhoudsmodus uitzet. Een oplossing vraagt een lock buiten de
+     databaseverbinding van de restore.
   8c. Meerdere bestanden en mappen tegelijk terugzetten (besluit 2026-12-07): op de Restore-pagina
      selectievakjes in de geopende map, met "alles selecteren"; één modus en één run voor de hele
      selectie. Nu kan het per keer één bestand of één hele map. De selectie geldt binnen één map en
@@ -619,7 +623,9 @@ in README "Known limitations":
      **Gebouwd 2026-12-08** (`VerifyRunService`, `VerifyJob`, `Repository::verifyStep()`): per pack op
      naam, zodat één naam onthoudt waar de controle is; een eigen job, zodat een afgebroken controle geen
      backup ophoudt; wijkt binnen seconden voor een backup; de wekelijkse opruiming wacht op een controle.
-     Wekelijkse controle standaard uit. `occ backup:verify` blijft in één keer.
+     Wekelijkse controle standaard uit (besluit gebruiker 2026-12-08): aan te zetten bij het aanmaken van
+     een locatie; voor bestaande locaties via Edit, vermeld in de release notes en de HOWTO.
+     `occ backup:verify` blijft in één keer.
   8e. Status voor monitoring (besluit 2026-12-08): een gedocumenteerd adres, alleen lezen, met een eigen
      sleutel. Aanzetten, sleutel maken en intrekken op de Settings-pagina (dus ook zonder `occ`);
      standaard uit. Bewust weinig gegevens, zodat het adres niet te veel lekt: per locatie de naam, de

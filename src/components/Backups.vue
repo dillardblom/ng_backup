@@ -134,7 +134,7 @@ async function savePause(enabled) {
 
 async function verify(run, deep) {
 	error.value = ''
-	if (deep && !window.confirm(t('ng_backup', 'Download and decrypt all data of this restore point: at most {size}. This can take hours and your storage provider may charge for the traffic. Continue?', { size: formatSize(run.stats?.files?.bytes ?? 0) }))) {
+	if (deep && !window.confirm(t('ng_backup', 'Download and decrypt all data of this restore point: up to about {size}, plus the database. This can take hours and your storage provider may charge for the traffic. Continue?', { size: formatSize(run.stats?.files?.bytes ?? 0) }))) {
 		return
 	}
 	try {

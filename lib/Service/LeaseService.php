@@ -81,6 +81,15 @@ final class LeaseService {
 		$qb->executeStatement();
 	}
 
+	/** Release a lease from a shutdown function, after an error that ended the process (memory, time limit). */
+	public function releaseAfterFatalError(string $id): void {
+		@ini_set('memory_limit', (string)(memory_get_usage(true) + (64 << 20)));
+		while ($this->db->inTransaction()) {
+			$this->db->rollBack(); // or the release would go with it
+		}
+		$this->release($id);
+	}
+
 	/** Remove the shared leases on $name, for a caller that knows their holders were stopped. */
 	public function dropShared(string $name): void {
 		$qb = $this->db->getQueryBuilder();
