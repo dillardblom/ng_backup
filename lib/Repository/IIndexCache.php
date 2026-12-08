@@ -9,8 +9,14 @@ namespace OCA\NgBackup\Repository;
 
 /** Optional local cache of pack index entries (the repository's index/ files stay authoritative). */
 interface IIndexCache {
-	/** @return array<string, list<array{id:string, offset:int, length:int, raw:int, flags:int}>> packId => entries */
-	public function all(string $repositoryId): array;
+	/** @return list<string> the packs that are cached */
+	public function packIds(string $repositoryId): array;
+
+	/**
+	 * @param list<string> $packIds a few hundred at most
+	 * @return array<string, list<array{id:string, offset:int, length:int, raw:int, flags:int}>> packId => entries, of those that are cached
+	 */
+	public function get(string $repositoryId, array $packIds): array;
 
 	/** @param list<array{id:string, offset:int, length:int, raw:int, flags:int}> $entries */
 	public function put(string $repositoryId, string $packId, array $entries): void;
@@ -25,9 +31,9 @@ interface IIndexCache {
 	/**
 	 * Replace everything cached for the repository with $packs (one database transaction).
 	 *
-	 * @param array<string, list<array{id:string, offset:int, length:int, raw:int, flags:int}>> $packs packId => entries
+	 * @param iterable<string, list<array{id:string, offset:int, length:int, raw:int, flags:int}>> $packs packId => entries
 	 */
-	public function replaceAll(string $repositoryId, array $packs): void;
+	public function replaceAll(string $repositoryId, iterable $packs): void;
 
 	/** @param list<string> $packIds */
 	public function remove(string $repositoryId, array $packIds): void;

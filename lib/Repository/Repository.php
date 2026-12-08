@@ -46,6 +46,7 @@ final class Repository {
 	private ?int $maxBytes = null;
 	private int $uploads = 1;
 	private Catalog $catalog;
+	private ?ICatalogAnchor $anchor = null;
 	private PackReader $packReader;
 	/** @var array<string, array<string, mixed>> meta record of the snapshot read last */
 	private array $lastMeta = [];
@@ -111,11 +112,23 @@ final class Repository {
 	}
 
 	private function loadCatalog(?ICatalogAnchor $anchor): void {
-		$this->catalog = new Catalog($this->backend, $this->cipher, $this->repositoryId, $anchor);
-		$this->catalog->load(
+		$catalog = new Catalog($this->backend, $this->cipher, $this->repositoryId, $anchor);
+		$catalog->load(
 			fn () => array_map('basename', $this->backend->listFiles('snapshots')),
 			fn () => array_map('basename', $this->backend->listFiles('trash/info')),
 			fn () => $this->backend->list('users'));
+		$this->catalog = $catalog;
+		$this->anchor = $anchor;
+	}
+
+	/**
+	 * Read and verify the newest catalog again, to write to it under the catalog lock: another
+	 * process may have written it since this repository was opened. Opening the repository a second
+	 * time for that would hold the index of all blobs in memory twice (#38).
+	 */
+	public function reloadCatalog(): self {
+		$this->loadCatalog($this->anchor);
+		return $this;
 	}
 
 	/** Refuse uploads that would make the stored data larger than this (null = no limit). */
@@ -1106,20 +1119,12 @@ final class Repository {
 		}
 
 		$stats = ['packs' => 0, 'deleted' => 0, 'repacked' => 0, 'freedBytes' => 0, 'keptBlobs' => count($used), 'unusedBlobs' => 0];
-		$packs = $this->index->packs();
+		$packs = $this->index->usage($used);
 		$stats['packs'] = count($packs);
-		$writer = null;
 		$toRemove = [];
-		foreach ($packs as $packId => $blobs) {
-			$total = 0;
-			$unused = 0;
-			foreach ($blobs as $b) {
-				$total += $b['length'];
-				if (!isset($used[$b['id']])) {
-					$unused += $b['length'];
-					$stats['unusedBlobs']++;
-				}
-			}
+		$repack = [];
+		foreach ($packs as $packId => ['total' => $total, 'unused' => $unused, 'unusedBlobs' => $unusedBlobs]) {
+			$stats['unusedBlobs'] += $unusedBlobs;
 			if ($unused === 0 || ($unused < $total && $unused / $total <= $repackThreshold)) {
 				continue;
 			}
@@ -1128,22 +1133,22 @@ final class Repository {
 				$stats['deleted']++;
 			} else {
 				$stats['repacked']++;
-				if (!$dryRun) {
-					// No size limit here: repacking is how space is freed.
-					$writer ??= new PackWriter($this->backend, $this->cipher, $this->index);
-					$path = 'packs/' . substr($packId, 0, 2) . '/' . $packId;
-					foreach ($blobs as $b) {
-						if (isset($used[$b['id']])) {
-							[, , , $raw, $flags] = $this->index->get($b['id']);
-							$writer->addRaw($b['id'], $this->backend->getRange($path, $b['offset'], $b['length']), $raw, $flags);
-						}
-					}
-				}
+				$repack[$packId] = true;
 			}
 			$toRemove[] = $packId;
 		}
 		if ($dryRun) {
 			return $stats;
+		}
+		$writer = null;
+		foreach ($this->index->usedIn($repack, $used) as $packId => $ids) {
+			// No size limit here: repacking is how space is freed.
+			$writer ??= new PackWriter($this->backend, $this->cipher, $this->index);
+			$path = 'packs/' . substr($packId, 0, 2) . '/' . $packId;
+			foreach ($ids as $id) {
+				[, $offset, $length, $raw, $flags] = $this->index->get($id);
+				$writer->addRaw($id, $this->backend->getRange($path, $offset, $length), $raw, $flags);
+			}
 		}
 		// New packs and their index entries are durable before any old pack is removed.
 		$writer?->flush();

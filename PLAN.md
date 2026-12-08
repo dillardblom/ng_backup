@@ -583,6 +583,11 @@ in README "Known limitations":
      niet (besluit 2026-12-03, gemeten: geen winst bij een gewone lijn).
   5. Alleen de database terughalen, CLI-only (punt 10) — gebouwd 2026-12-03.
   Klaar: host keys in de webinterface duidelijker (punt 14, 2026-12-01).
+  **1.2.1** (#38, besluit 2026-12-07): geheugen. De laatste stap van een backup laadde de blob-index een
+  tweede keer en liep bij een grote locatie tegen de 512 MB aan; de run bleef op "waiting" staan. Nu:
+  alleen de catalogus opnieuw lezen, de index compact (32 bytes per blob) en in porties uit de cache,
+  ook bij controle en opruiming, en na drie keer geheugentekort op rij faalt de run met een melding.
+  Gebouwd 2026-12-07.
   **1.3.0**
   6. SMB sneller (punt 7; doorgeschoven van 1.2.0, besluit 2026-12-01).
   7. Support-knop in de app (punt 12).

@@ -8,7 +8,6 @@ use OCA\NgBackup\Backend\BackendException;
 use OCA\NgBackup\Backend\IBackend;
 use OCA\NgBackup\Backend\LocalBackend;
 use OCA\NgBackup\Crypto\KeyRing;
-use OCA\NgBackup\Repository\IIndexCache;
 use OCA\NgBackup\Repository\Repository;
 use OCA\NgBackup\Tests\Unit\TempDirTrait;
 use PHPUnit\Framework\TestCase;
@@ -38,8 +37,8 @@ class IndexListingTest extends TestCase {
 		$this->snapshot = $repo->backupDirectory($this->src)['snapshot'];
 	}
 
-	private static function cache(): IIndexCache {
-		return indexCache();
+	private static function cache(): ArrayIndexCache {
+		return new ArrayIndexCache();
 	}
 
 	public function testARestoreGoesOnAfterAPackReadFailedAndTheListingCameBackEmpty(): void {
@@ -162,18 +161,6 @@ class IndexListingTest extends TestCase {
 		}
 		$this->assertSame($cached, $cache->data, 'the cache is untouched');
 	}
-}
-
-/** @internal */
-function indexCache(): IIndexCache {
-	return new class implements IIndexCache {
-		public array $data = [];
-		public function all(string $r): array { return $this->data[$r] ?? []; }
-		public function put(string $r, string $p, array $e): void { $this->data[$r][$p] = $e; }
-		public function remove(string $r, array $ps): void { foreach ($ps as $p) { unset($this->data[$r][$p]); } }
-		public function putMany(string $r, array $packs): void { foreach ($packs as $p => $e) { $this->put($r, (string)$p, $e); } }
-		public function replaceAll(string $r, array $packs): void { $this->data[$r] = []; $this->putMany($r, $packs); }
-	};
 }
 
 /** A location whose pack reads fail, and whose index listings come back empty, a set number of times. */

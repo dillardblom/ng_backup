@@ -89,9 +89,9 @@ final class UserRestoreService {
 					throw $e;
 				}
 				$safetyManifestPath = $safety->manifestPath();
-				// Same race as UserBackupService::backupUser(): reopen the repository inside the
+				// Same race as UserBackupService::backupUser(): read the catalog again inside the
 				// catalog lock so the write builds on the latest generation.
-				$this->withCatalogLock($target, fn () => $this->targets->repository($target)->recordUserExport($safetyManifestPath));
+				$this->withCatalogLock($target, fn () => $repo->reloadCatalog()->recordUserExport($safetyManifestPath));
 				if (!$existing->delete()) {
 					throw new \RuntimeException("Could not delete the existing account $originalUid before restoring; its safety export is at $safetyManifestPath");
 				}

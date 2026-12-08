@@ -13,6 +13,7 @@ use OCA\NgBackup\Service\BackupService;
 use OCA\NgBackup\Service\TargetService;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\IJob;
+use OCP\BackgroundJob\IJobList;
 use OCP\BackgroundJob\TimedJob;
 use OCP\IAppConfig;
 use Psr\Log\LoggerInterface;
@@ -34,6 +35,7 @@ final class BackupJob extends TimedJob {
 		private LoggerInterface $logger,
 		private \OCA\NgBackup\Service\Schedule $schedule,
 		private \OCA\NgBackup\Service\HeavyJobPause $heavyJobs,
+		private IJobList $jobList,
 	) {
 		parent::__construct($time);
 		// Well below the usual 5-minute cron interval: the last run is stamped a moment after cron
@@ -47,6 +49,9 @@ final class BackupJob extends TimedJob {
 	protected function run($argument): void {
 		$budget = PHP_SAPI === 'cli' ? 240.0 : 20.0;
 		$deadline = microtime(true) + $budget;
+		// Older versions of Nextcloud (32) keep a job whose process died reserved for 12 hours; a backup
+		// step that ran out of memory is tried again, or reported as failed, at the next cron run.
+		$this->backups->onOutOfMemory(fn () => $this->jobList->unlockJob($this));
 		$this->startScheduled();
 		$this->heavyJobs->sync($this->backups->runsInTurn() !== []);
 		// One after the other: runs that read the same disks at the same time are not faster together.
