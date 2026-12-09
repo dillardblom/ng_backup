@@ -65,9 +65,11 @@
 				<p v-if="selection.length === 1">{{ t('ng_backup', 'Selected: {path}, from the restore point of {date}', { path: selection[0], date: snapshotLabel(snapshot) }) }}</p>
 				<p v-else>{{ n('ng_backup', 'Selected: {count} item in {path}, from the restore point of {date}', 'Selected: {count} items in {path}, from the restore point of {date}', selection.length, { count: selection.length, path, date: snapshotLabel(snapshot) }) }}</p>
 				<p v-if="selection.length > 1 && mode === 'new-folder'" class="ngb-muted">{{ t('ng_backup', 'They all go into the same new folder.') }}</p>
+				<p v-if="selection.length > 1 && mode === 'replace'" class="ngb-muted">{{ t('ng_backup', 'Only the content of the selected folders is replaced; what else is in this folder stays as it is. To replace the whole folder, use Select this folder.') }}</p>
+				<p v-if="selection.length > maxItems" class="ngb-err">{{ t('ng_backup', 'At most {max} items at once: select fewer, or select the folder itself.', { max: maxItems }) }}</p>
 				<p v-if="kindNote" class="ngb-muted">{{ kindNote }}</p>
 				<NcCheckboxRadioSwitch v-for="m in availableModes" :key="m.id" v-model="mode" :value="m.id" type="radio" name="ngb-mode">{{ m.label }}</NcCheckboxRadioSwitch>
-				<NcButton variant="primary" :disabled="busy" @click="restore">{{ t('ng_backup', 'Restore') }}</NcButton>
+				<NcButton variant="primary" :disabled="busy || selection.length > maxItems" @click="restore">{{ t('ng_backup', 'Restore') }}</NcButton>
 			</div>
 		</template>
 		<NcNoteCard v-if="message" type="success">{{ message }}</NcNoteCard>
@@ -102,6 +104,7 @@ const loading = ref(false)
 // Ticked rows of the open folder (their paths), or the open folder itself; neither survives opening another folder.
 const checked = ref([])
 const wholeFolder = ref(false)
+const maxItems = 1000 // AdminApiController::RESTORE_MAX_PATHS
 const mode = ref('new-folder')
 const busy = ref(false)
 const error = ref('')
@@ -246,5 +249,6 @@ async function restore() {
 .ngb-entries .ngb-tick { width: 44px; padding: 0; }
 .ngb-file { padding-inline-start: 12px; overflow-wrap: anywhere; }
 .ngb-muted { color: var(--color-text-maxcontrast); }
+.ngb-err { color: var(--color-error-text); }
 .ngb-restore { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-width: 700px; }
 </style>

@@ -28,7 +28,7 @@ final class Restore extends Command {
 			->setDescription('Restore files or folders from a snapshot')
 			->addArgument('target', InputArgument::REQUIRED, 'Location name or id')
 			->addArgument('snapshot', InputArgument::REQUIRED, 'Snapshot id (see backup:list)')
-			->addArgument('path', InputArgument::REQUIRED | InputArgument::IS_ARRAY, 'Path in the snapshot (see backup:browse); several in one folder are restored in one go')
+			->addArgument('path', InputArgument::REQUIRED | InputArgument::IS_ARRAY, 'Path in the snapshot (see backup:browse); several in one folder are restored in one go (with --to-directory: any paths, one after the other)')
 			->addOption('mode', 'm', InputOption::VALUE_REQUIRED, 'new-folder, merge or replace (user files)', RestoreService::MODE_NEW_FOLDER)
 			->addOption('to-directory', 'd', InputOption::VALUE_REQUIRED, 'Write to this local directory instead (any path, raw files)')
 			->addOption('salvage', null, InputOption::VALUE_NONE, 'Leave out a file that cannot be read or decrypted, list it at the end and go on, instead of stopping')

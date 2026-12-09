@@ -181,7 +181,7 @@ final class RestoreService {
 			return $this->restoreHistory($target, $snapshotId, $paths, $kind, $progress, $skipped);
 		}
 		// Several: the folder they are in, restored with only them in it.
-		$only = count($paths) > 1 ? array_map('basename', $paths) : null;
+		$only = count($paths) > 1 ? array_map(static fn (string $p): string => substr($p, (int)strrpos($p, '/') + 1), $paths) : null; // basename() depends on the locale
 		$logicalPath = $only === null ? $paths[0] : dirname($paths[0]);
 		if ($kind === 'team') {
 			preg_match('#^data/__groupfolders/(\d+)#', $logicalPath, $m);
@@ -234,7 +234,7 @@ final class RestoreService {
 				$entries[''] = $e;
 			} elseif (str_starts_with($e['p'], $source . '/') && $within(substr($e['p'], strlen($source) + 1))) {
 				$entries[substr($e['p'], strlen($source) + 1)] = $e;
-			} elseif (str_starts_with($e['p'], $keysSource . '/')) {
+			} elseif (str_starts_with($e['p'], $keysSource . '/') && $within(substr($e['p'], strlen($keysSource) + 1))) {
 				$keyEntries[substr($e['p'], strlen($keysSource) + 1)] = $e;
 			}
 		}
@@ -247,7 +247,9 @@ final class RestoreService {
 		$this->sseContext = $keyEntries !== [] || $this->encryption->isEnabled() || $uid === null;
 		if ($this->sseContext && $uid !== null) {
 			try {
-				$encrypted = EncryptedFiles::fromDump($repo, $snapshotId, $uid, $source);
+				// Only what is restored: an encrypted file next to the selection must not stop it.
+				$encrypted = array_filter(EncryptedFiles::fromDump($repo, $snapshotId, $uid, $source),
+					static fn ($relative): bool => $within((string)$relative), ARRAY_FILTER_USE_KEY);
 			} catch (\RuntimeException $e) {
 				if ($keyEntries !== []) {
 					throw $e;
@@ -274,6 +276,16 @@ final class RestoreService {
 		}
 		if ($entries === [] && $emptyDirs === []) {
 			throw new NotFoundException("Nothing at $source in snapshot $snapshotId");
+		}
+		if ($only !== null) {
+			$found = [];
+			foreach ([...array_keys($entries), ...array_keys($emptyDirs)] as $relative) {
+				$found[explode('/', (string)$relative, 2)[0]] = true;
+			}
+			$absent = array_filter($only, static fn (string $name): bool => !isset($found[$name]));
+			if ($absent !== []) {
+				throw new NotFoundException('Not in snapshot ' . $snapshotId . ': ' . implode(', ', array_map(static fn (string $name): string => $source . '/' . $name, $absent)));
+			}
 		}
 
 		// Where to write. new-folder mirrors the path under "Restored <date>" in the user's root.
@@ -373,9 +385,11 @@ final class RestoreService {
 	 */
 	private function restoreHistory(Target $target, string $snapshotId, array $paths, string $kind, ?callable $progress, ?array &$skipped): array {
 		preg_match('#^data/([^/]+)/#', $paths[0], $m);
-		$selected = static function (string $path) use ($paths): bool {
+		$hit = []; // the selected paths that something was found for
+		$selected = static function (string $path) use ($paths, &$hit): bool {
 			foreach ($paths as $p) {
 				if ($path === $p || str_starts_with($path, $p . '/')) {
+					$hit[$p] = true;
 					return true;
 				}
 			}
@@ -407,6 +421,10 @@ final class RestoreService {
 		}
 		if ($found === [] && $emptyDirs === []) {
 			throw new NotFoundException('No files at ' . implode(', ', $paths) . " in snapshot $snapshotId");
+		}
+		$absent = array_diff($paths, array_keys($hit));
+		if ($absent !== []) {
+			throw new NotFoundException("Not in snapshot $snapshotId: " . implode(', ', $absent));
 		}
 		/** @psalm-suppress MissingDependency IRootFolder extends a private interface; the same as for $this->root elsewhere */
 		$userFolder = $this->root->getUserFolder($uid);

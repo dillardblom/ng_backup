@@ -98,6 +98,9 @@ occ backup:restore ci "$SNAP" "data/$U/files/Docs/f3.bin" "data/$U/files/Docs/Su
 $X sh -c "cd $DATA/$U/files && ls -t -d Restored\ * | head -1 | { read -r R; test -f \"\$R/Docs/f3.bin\" && test -f \"\$R/Docs/Sub/note.txt\" && test ! -e \"\$R/Docs/f1.bin\"; }" \
 	|| fail "the new folder does not hold exactly the two items"
 occ backup:restore ci "$SNAP" "data/$U/files/Docs" "data/$U/files_versions/Hist" >/dev/null 2>&1 && fail "items of two folders were restored in one go"
+OUT=$(occ backup:restore ci "$SNAP" "data/$U/files/Docs/f3.bin" "data/$U/files/Docs/nothere.txt" 2>&1) && fail "a selection with an item that is not in the restore point ran"
+echo "$OUT" | grep "nothere.txt" >/dev/null || fail "the item that is not in the restore point is not named: $OUT"
+[ "$($X sh -c "cd $DATA/$U/files && ls -d Restored\\ * | wc -l")" = 2 ] || fail "a selection with an item that is not there still wrote something"
 ok "several items of one folder in one go: replace only within them, new-folder into one folder"
 
 # Deleted files and older versions: into a new folder, the time in their names
