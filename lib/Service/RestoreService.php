@@ -123,11 +123,22 @@ final class RestoreService {
 	 * - files: data/<user>/files[/...], into the user's files (all modes);
 	 * - trash: data/<user>/files_trashbin/files[/...], the user's deleted files, into a new folder;
 	 * - versions: data/<user>/files_versions[/...], older versions of the user's files, into a new folder;
-	 * - team: the files of a Team folder that exists here, into it (all modes, see TeamFolders).
+	 * - team: the files of a Team folder that exists here, into it (all modes, see TeamFolders);
+	 * - team-trash, team-versions: the deleted files and older versions of such a Team folder, into a
+	 *   new folder in it.
 	 */
 	public function restoreKind(string $path): ?string {
 		if (!Repository::isSafePath($path)) {
 			return null;
+		}
+		foreach (['trash', 'versions'] as $part) {
+			if (preg_match('#^data/__groupfolders/(?:' . $part . '/(\d+)|(\d+)/' . $part . ')(?:/|$)#', $path, $m)) {
+				$root = $this->teamFolders->historyRoot((int)($m[1] !== '' ? $m[1] : $m[2]), $part);
+				if ($root !== null && ($path === $root || str_starts_with($path, $root . '/'))) {
+					return 'team-' . $part;
+				}
+				// else perhaps a folder "trash" in the files of a Team folder without separate storage
+			}
 		}
 		if (preg_match('#^data/__groupfolders/(\d+)(?:/|$)#', $path, $m)) {
 			$root = $this->teamFolders->sourceRoot((int)$m[1]);
@@ -174,11 +185,11 @@ final class RestoreService {
 	 * @param array<string, string>|null $skipped see Repository::restore()
 	 */
 	private function doRestoreUserFiles(Target $target, string $snapshotId, array $paths, string $kind, string $mode, ?callable $progress, ?array &$skipped, ?string $by): array {
-		if ($kind === 'trash' || $kind === 'versions') {
+		if (self::isHistory($kind)) {
 			if ($mode !== self::MODE_NEW_FOLDER) {
 				throw new \InvalidArgumentException('Deleted files and older versions are restored into a new folder only (mode new-folder)');
 			}
-			return $this->restoreHistory($target, $snapshotId, $paths, $kind, $progress, $skipped);
+			return $this->restoreHistory($target, $snapshotId, $paths, $kind, $progress, $skipped, $by);
 		}
 		// Several: the folder they are in, restored with only them in it.
 		$only = count($paths) > 1 ? array_map(static fn (string $p): string => substr($p, (int)strrpos($p, '/') + 1), $paths) : null; // basename() depends on the locale
@@ -374,7 +385,8 @@ final class RestoreService {
 
 	/**
 	 * Deleted files (data/<user>/files_trashbin/files/...) or older versions
-	 * (data/<user>/files_versions/...) of a user, into a new folder in the user's files:
+	 * (data/<user>/files_versions/...) of a user, into a new folder in the user's files, or those of a
+	 * Team folder (TeamFolders::historyRoot()) into a new folder in the Team folder:
 	 * "Restored <date> (deleted files)" with "report (deleted <date>).odt", or
 	 * "Restored <date> (versions)" with "report (version <date>).odt", each in its own folder
 	 * path. Not back into the trash or the version history: those have their own records.
@@ -383,8 +395,7 @@ final class RestoreService {
 	 * @param array<string, string>|null $skipped see Repository::restore()
 	 * @return array{restored:int, trashed:int, target:string}
 	 */
-	private function restoreHistory(Target $target, string $snapshotId, array $paths, string $kind, ?callable $progress, ?array &$skipped): array {
-		preg_match('#^data/([^/]+)/#', $paths[0], $m);
+	private function restoreHistory(Target $target, string $snapshotId, array $paths, string $kind, ?callable $progress, ?array &$skipped, ?string $by = null): array {
 		$hit = []; // the selected paths that something was found for
 		$selected = static function (string $path) use ($paths, &$hit): bool {
 			foreach ($paths as $p) {
@@ -395,12 +406,26 @@ final class RestoreService {
 			}
 			return false;
 		};
-		$uid = $m[1];
-		$root = 'data/' . $uid . ($kind === 'trash' ? '/files_trashbin/files' : '/files_versions');
+		$trash = $kind === 'trash' || $kind === 'team-trash';
+		if ($kind === 'team-trash' || $kind === 'team-versions') {
+			preg_match('#^data/__groupfolders/(?:(?:trash|versions)/)?(\d+)#', $paths[0], $m);
+			$id = (int)$m[1];
+			$root = (string)$this->teamFolders->historyRoot($id, $trash ? 'trash' : 'versions');
+			[$userFolder, $writer] = $this->teamFolders->writableFolder($id, $by);
+			$label = 'Team folder ' . $userFolder->getName() . ' (written as ' . $writer . ')';
+			$userPrefix = $root . '/';
+		} else {
+			preg_match('#^data/([^/]+)/#', $paths[0], $m);
+			$uid = $m[1];
+			$root = 'data/' . $uid . ($trash ? '/files_trashbin/files' : '/files_versions');
+			/** @psalm-suppress MissingDependency IRootFolder extends a private interface; the same as for $this->root elsewhere */
+			$userFolder = $this->root->getUserFolder($uid);
+			$label = $uid;
+			$userPrefix = 'data/' . $uid . '/';
+		}
 		$repo = $this->targets->repository($target);
 		/** @var array<array-key, array{p:string, s:int, m:int, b:list<string>}> $found a file called "2026" is an integer key */
 		$found = [];
-		$userPrefix = 'data/' . $uid . '/';
 		$inUser = false;
 		foreach ($repo->entries($snapshotId) as $e) {
 			if (str_starts_with($e['p'], $userPrefix)) {
@@ -409,12 +434,13 @@ final class RestoreService {
 				break;
 			}
 			if ($selected($e['p']) && str_starts_with($e['p'], $root . '/')) {
-				$found[$kind === 'trash' ? self::deletedName(substr($e['p'], strlen($root) + 1)) : self::versionName(substr($e['p'], strlen($root) + 1))] = $e;
+				$found[substr($e['p'], strlen($root) + 1)] = $e;
 			}
 		}
+		$found = $this->historyNames($repo, $snapshotId, $kind, $found);
 		/** @var array<array-key, int> $emptyDirs folders without anything in them, with their times (the trash only) */
 		$emptyDirs = [];
-		foreach ($kind === 'trash' ? $repo->emptyDirs($snapshotId) : [] as [$dir, $mtime]) {
+		foreach ($trash ? $repo->emptyDirs($snapshotId) : [] as [$dir, $mtime]) {
 			if ($selected($dir) && str_starts_with($dir, $root . '/')) {
 				$emptyDirs[self::deletedName(substr($dir, strlen($root) + 1), true)] = $mtime;
 			}
@@ -426,9 +452,7 @@ final class RestoreService {
 		if ($absent !== []) {
 			throw new NotFoundException("Not in snapshot $snapshotId: " . implode(', ', $absent));
 		}
-		/** @psalm-suppress MissingDependency IRootFolder extends a private interface; the same as for $this->root elsewhere */
-		$userFolder = $this->root->getUserFolder($uid);
-		$dest = $userFolder->newFolder(self::freshName($userFolder, 'Restored ' . date('Y-m-d H.i') . ($kind === 'trash' ? ' (deleted files)' : ' (versions)')));
+		$dest = $userFolder->newFolder(self::freshName($userFolder, 'Restored ' . date('Y-m-d H.i') . ($trash ? ' (deleted files)' : ' (versions)')));
 		// Encrypted by server-side encryption: refused per file (restore those raw with occ backup:restore -d)
 		$this->sseContext = true;
 		$this->cleaned = [];
@@ -454,7 +478,45 @@ final class RestoreService {
 				$progress($restored, count($found), (string)$dir); // keeps the lease alive too
 			}
 		}
-		return ['restored' => $restored, 'trashed' => 0, 'target' => $uid . ':' . $userFolder->getRelativePath($dest->getPath())];
+		return ['restored' => $restored, 'trashed' => 0, 'target' => $label . ':' . $userFolder->getRelativePath($dest->getPath())];
+	}
+
+	/** Deleted files and older versions: restored into a new folder only. */
+	public static function isHistory(?string $kind): bool {
+		return in_array($kind, ['trash', 'versions', 'team-trash', 'team-versions'], true);
+	}
+
+	/**
+	 * The names that deleted files and older versions get in the new folder, see restoreHistory().
+	 * A Team folder keeps its versions per file id ("<id>/<time>"): the path comes from the file
+	 * cache in the restore point's database dump, or else the id stays.
+	 *
+	 * @param array<array-key, array{p:string, s:int, m:int, b:list<string>}> $found by path below the trash or version folder
+	 * @return array<array-key, array{p:string, s:int, m:int, b:list<string>}>
+	 */
+	private function historyNames(Repository $repo, string $snapshotId, string $kind, array $found): array {
+		$paths = [];
+		if ($kind === 'team-versions' && $found !== []) {
+			$ids = [];
+			foreach (array_keys($found) as $rel) {
+				$ids[(int)explode('/', (string)$rel, 2)[0]] = true;
+			}
+			try {
+				$paths = EncryptedFiles::teamPaths($repo, $snapshotId, array_keys($ids));
+			} catch (\RuntimeException) {
+				// no usable dump: the ids stay
+			}
+		}
+		$named = [];
+		foreach ($found as $rel => $entry) {
+			$rel = (string)$rel;
+			$named[match ($kind) {
+				'trash', 'team-trash' => self::deletedName($rel),
+				'team-versions' => self::versionName(preg_match('#^(\d+)/(\d+)$#', $rel, $m) ? ($paths[(int)$m[1]] ?? 'file ' . $m[1]) . '.v' . $m[2] : $rel),
+				default => self::versionName($rel),
+			}] = $entry;
+		}
+		return $named;
 	}
 
 	/** A folder of its own for each restore: another restore point can have other content for the same name. */

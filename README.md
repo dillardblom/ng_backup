@@ -187,7 +187,8 @@ server's host keys.
 - **Deleted files and older versions** of a user: in the web interface or `occ backup:restore`, into
   a new folder in the user's files.
 - **Team folders**: their files, in the web interface or `occ backup:restore`, in the same three
-  modes. Their deleted files and versions are on the roadmap.
+  modes. Their deleted files and older versions into a new folder in the Team folder (from 1.3.0, not
+  released yet).
 - **Raw restore** of any path (for example `config/`) to a local directory: `occ backup:restore ... --to-directory=DIR`.
 - **Whole server** (disaster recovery onto a fresh installation): `occ backup:restore:full`, see
   [docs/DISASTER-RECOVERY.md](docs/DISASTER-RECOVERY.md). It runs in maintenance mode, so that
@@ -309,7 +310,7 @@ What is planned, without dates. Ideas and votes are welcome in the
 a 👍 on its issue helps decide what comes first.
 
 **1.3.0**
-- Restoring the deleted files and older versions of a Team folder.
+- Restoring the deleted files and older versions of a Team folder. Built, not released yet.
 - Selecting several files and folders in a folder and restoring them in one go. Built, not released yet.
 - Checking a backup from the web interface: buttons for the quick check and the deep check (downloads
   and decrypts everything), and a weekly quick check per location. Built, not released yet; in

@@ -122,11 +122,13 @@ const snapshotLabel = (s) => (s.pinned ? '📌 ' : '') + formatDateTime(s.create
 const join = (name) => path.value + '/' + name
 // What the open folder and the selection restore to (files, trash, versions, team), from the server
 const here = ref(null)
+// Deleted files and older versions: into a new folder only (RestoreService::isHistory())
+const isHistory = (kind) => ['trash', 'versions', 'team-trash', 'team-versions'].includes(kind)
 const restorable = computed(() => items.value.filter((item) => item.restore))
 const selection = computed(() => wholeFolder.value ? [path.value] : checked.value)
 const selectedKind = computed(() => wholeFolder.value ? here.value : (restorable.value.find((item) => join(item.name) === checked.value[0])?.restore ?? null))
 watch(selectedKind, (kind) => {
-	if (kind === 'trash' || kind === 'versions') {
+	if (isHistory(kind)) {
 		mode.value = 'new-folder'
 	}
 })
@@ -144,10 +146,12 @@ function selectFolder() {
 	checked.value = []
 	wholeFolder.value = true
 }
-const availableModes = computed(() => (selectedKind.value === 'trash' || selectedKind.value === 'versions') ? modes.slice(0, 1) : modes)
+const availableModes = computed(() => isHistory(selectedKind.value) ? modes.slice(0, 1) : modes)
 const kindNote = computed(() => ({
 	trash: t('ng_backup', 'Deleted files: they go into a new folder "Restored {date} (deleted files)" in the user\'s files, with the time they were deleted in their names. The trash itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
 	versions: t('ng_backup', 'Older versions: they go into a new folder "Restored {date} (versions)" in the user\'s files, with the time of each version in its name. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
+	'team-trash': t('ng_backup', 'Deleted files of a Team folder: they go into a new folder "Restored {date} (deleted files)" in the Team folder, with the time they were deleted in their names. The trash itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
+	'team-versions': t('ng_backup', 'Older versions of a Team folder: they go into a new folder "Restored {date} (versions)" in the Team folder, under the path of their file and with the time of each version in its name. The Team folder keeps them by a number per file. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
 	team: t('ng_backup', 'Team folder: written through the files of a member who can change files in it (you, if you are one), so versions and the trash work as for user files.'),
 })[selectedKind.value] ?? '')
 const crumbs = computed(() => {

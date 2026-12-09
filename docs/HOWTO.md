@@ -144,6 +144,7 @@ occ backup:restore offsite <snapshot> data/<uid>/files/Docs/plan.odt data/<uid>/
 occ backup:restore offsite <snapshot> data/<uid>/files_trashbin/files
 occ backup:restore offsite <snapshot> data/<uid>/files_versions/Docs
 occ backup:restore offsite <snapshot> data/__groupfolders/<id>/files/Plans --mode=merge
+occ backup:restore offsite <snapshot> data/__groupfolders/<id>/trash
 occ backup:restore offsite <snapshot> config --to-directory=/var/tmp/restore-config
 ```
 
@@ -158,6 +159,12 @@ occ backup:restore offsite <snapshot> config --to-directory=/var/tmp/restore-con
 - Team folders: `data/__groupfolders/<id>/files/...` (or `data/__groupfolders/<id>/...` for a Team
   folder without separate storage), in all three modes. NG Backup writes through the files of a
   member who can change files in it, so versions and the trash work as for user files.
+- The deleted files and older versions of a Team folder: `data/__groupfolders/<id>/trash` and
+  `data/__groupfolders/<id>/versions` (without separate storage: `data/__groupfolders/trash/<id>` and
+  `data/__groupfolders/versions/<id>`). They go into a new folder in the Team folder, as for a user.
+  The Team folder keeps older versions in a folder per file, named with a number. Choose one, or all
+  versions. In the new folder each version is under the path of its file. NG Backup reads that path
+  from the database in the restore point.
 - Several files and folders: on the Restore page, tick them in the open folder (or tick
   **Select all**), or give several paths to `occ backup:restore`. They must be in the same folder.
   They are restored in one go, with one mode. With `new-folder` they all go into the same new

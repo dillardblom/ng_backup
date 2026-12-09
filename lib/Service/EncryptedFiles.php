@@ -87,6 +87,44 @@ final class EncryptedFiles {
 	}
 
 	/**
+	 * The paths in their Team folder of the files with these ids, from the file cache in the database
+	 * dump of the snapshot (a Team folder keeps the versions of a file under its id).
+	 *
+	 * @param list<int> $ids
+	 * @return array<int, string> id => path, for the ids found
+	 * @throws \RuntimeException when the snapshot has no database dump with a file cache
+	 */
+	public static function teamPaths(Repository $repo, string $snapshotId, array $ids): array {
+		$meta = $repo->snapshotMeta($snapshotId);
+		if (!isset($meta['db']) || !is_string($meta['db'])) {
+			throw new \RuntimeException('This restore point has no database dump');
+		}
+		$manifest = json_decode($repo->getObject($meta['db']), true, 512, JSON_THROW_ON_ERROR);
+		$filecache = $manifest['tables'][(DbDumper::dumpPrefix($manifest) ?? 'oc_') . 'filecache']['blobs'] ?? null;
+		if (!is_array($filecache)) {
+			throw new \RuntimeException('The database dump of this restore point has no file cache');
+		}
+		$wanted = array_flip($ids);
+		$out = [];
+		foreach (self::rows($repo, $filecache) as $row) {
+			$id = (int)($row['fileid'] ?? 0);
+			if (!isset($wanted[$id])) {
+				continue;
+			}
+			// "files/<path>" on a storage of its own (separate storage), "__groupfolders/<id>/<path>" else
+			$path = (string)($row['path'] ?? '');
+			$path = preg_replace('#^(?:files|__groupfolders/\d+)/#', '', $path, 1, $count);
+			if ($count === 1 && \OCA\NgBackup\Repository\Repository::isSafePath((string)$path)) {
+				$out[$id] = (string)$path;
+			}
+			if (count($out) === count($wanted)) {
+				break;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * The rows of a dumped table as column => value.
 	 *
 	 * @param array<array-key, mixed> $blobs blob ids, from the manifest

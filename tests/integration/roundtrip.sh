@@ -51,6 +51,10 @@ occ group:add ngbteam >/dev/null; occ group:adduser ngbteam "$U" >/dev/null
 occ groupfolders:group "$GF" ngbteam write share delete >/dev/null || fail "Team folder for the group"
 dav PUT "Team NGB/plan.txt" "team one" >/dev/null || fail "upload into the Team folder"
 dav PUT "Team NGB/team-gone.txt" "team gone" >/dev/null || fail "upload into the Team folder"
+dav MKCOL "Team NGB/Hist" >/dev/null && dav PUT "Team NGB/Hist/tv.txt" "team version one" >/dev/null || fail "upload into a folder in the Team folder"
+sleep 1
+dav PUT "Team NGB/Hist/tv.txt" "team version two" >/dev/null || fail "overwrite in the Team folder"
+dav PUT "Team NGB/tdel.txt" "team deleted" >/dev/null && dav DELETE "Team NGB/tdel.txt" >/dev/null || fail "delete in the Team folder"
 SUM_BEFORE=$($X sh -c "cd $DATA/$U/files && find . -type f -print0 | sort -z | xargs -0 md5sum")
 # App settings to put back with backup:restore:db
 occ config:app:set ngbtest flag --value=before >/dev/null && occ config:app:set ngbtest other --value=kept >/dev/null || fail "app settings"
@@ -130,6 +134,15 @@ occ backup:restore ci "$SNAP" "$GF_ROOT/plan.txt" >/dev/null || fail "restore of
 occ backup:restore ci "$SNAP" "$GF_ROOT/plan.txt" >/dev/null || fail "second restore of a Team folder file into a new folder"
 [ "$($X sh -c "find '$DATA/__groupfolders/$GF' -maxdepth 2 -type d -name 'Restored *' | wc -l")" = 2 ] || fail "a second restore did not get a new folder of its own"
 ok "Team folder: restored in place (replace) and into a new folder, through a member"
+# The trash and versions of the Team folder: into a new folder in it, versions under the path of their file
+if [ "$GF_ROOT" = "data/__groupfolders/$GF/files" ]; then GT="data/__groupfolders/$GF/trash"; GV="data/__groupfolders/$GF/versions"; else GT="data/__groupfolders/trash/$GF"; GV="data/__groupfolders/versions/$GF"; fi
+occ backup:restore ci "$SNAP" "$GT" -m merge >/dev/null 2>&1 && fail "the Team folder's deleted files were restored with merge"
+occ backup:restore ci "$SNAP" "$GT" >/dev/null || fail "restore of the Team folder's deleted files"
+[ "$($X sh -c "find '$DATA/__groupfolders/$GF' -path '*/Restored * (deleted files)/tdel (deleted *).txt' -exec cat {} +")" = "team deleted" ] || fail "the Team folder's deleted file is not back as 'tdel (deleted <date>).txt'"
+occ backup:restore ci "$SNAP" "$GV" >/dev/null || fail "restore of the Team folder's older versions"
+[ "$($X sh -c "find '$DATA/__groupfolders/$GF' -path '*/Restored * (versions)/Hist/tv (version *).txt' -exec cat {} +")" = "team version one" ] || fail "the Team folder's older version is not back as 'Hist/tv (version <date>).txt': $($X find "$DATA/__groupfolders/$GF" -path '*Restored*')"
+[ "$(dav GET 'Team NGB/Hist/tv.txt')" = "team version two" ] || fail "restoring the Team folder's versions changed the current file"
+ok "Team folder: deleted files and older versions into a new folder in it"
 $X sh -c "ls $DATA/appdata_*/ng_backup/browse/*.gz" >/dev/null || fail "browsing did not keep its folder listings"
 ok "browsing keeps its folder listings"
 

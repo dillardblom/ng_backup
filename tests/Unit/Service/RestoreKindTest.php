@@ -37,11 +37,23 @@ class RestoreKindTest extends TestCase {
 		$this->assertSame('team', $s->restoreKind('data/__groupfolders/3'));
 		$this->assertSame('team', $s->restoreKind('data/__groupfolders/3/files/x'));
 		$this->assertNull($s->restoreKind('data/__groupfolders/7'), 'with separate storage only its files folder');
-		$this->assertNull($s->restoreKind('data/__groupfolders/7/trash'));
+		$this->assertNull($s->restoreKind('data/__groupfolders/7/other'));
 		$this->assertSame('team', $s->restoreKind('data/__groupfolders/7/files'));
 		$this->assertNull($s->restoreKind('data/__groupfolders/9/x'), 'a Team folder that is not here');
-		$this->assertNull($s->restoreKind('data/__groupfolders/trash/3'));
+		$this->assertSame('team-trash', $s->restoreKind('data/__groupfolders/trash/3'));
 		$this->assertNull($s->restoreKind('data/__groupfolders/30/x'));
+		// The trash and versions of a Team folder: next to its files with separate storage (7), else in trash/<id> (3)
+		$this->assertSame('team-trash', $s->restoreKind('data/__groupfolders/7/trash'));
+		$this->assertSame('team-trash', $s->restoreKind('data/__groupfolders/7/trash/a.txt.d1700000000'));
+		$this->assertSame('team-versions', $s->restoreKind('data/__groupfolders/7/versions/83/1700000000'));
+		$this->assertSame('team-trash', $s->restoreKind('data/__groupfolders/trash/3/a.txt.d1700000000'));
+		$this->assertSame('team-versions', $s->restoreKind('data/__groupfolders/versions/3'));
+		$this->assertSame('team', $s->restoreKind('data/__groupfolders/3/trash/x'), 'a folder "trash" in the files');
+		$this->assertNull($s->restoreKind('data/__groupfolders/trash/7'), 'with separate storage not here');
+		$this->assertNull($s->restoreKind('data/__groupfolders/9/trash'), 'a Team folder that is not here');
+		$this->assertNull($s->restoreKind('data/__groupfolders/versions/9'));
+		$this->assertTrue(RestoreService::isHistory('team-versions'));
+		$this->assertFalse(RestoreService::isHistory('team'));
 	}
 
 	public function testSelections(): void {
@@ -58,6 +70,7 @@ class RestoreKindTest extends TestCase {
 		$this->assertNull($s->selectionKind(['data/alice/files', 'data/bob/files']), 'two users');
 		$this->assertNull($s->selectionKind(['data/alice/files/a', 'data/alice/files/../b']), 'not a safe path');
 		$this->assertNull($s->selectionKind(['data/__groupfolders/3', 'data/__groupfolders/7/files']), 'two Team folders');
+		$this->assertSame('team-versions', $s->selectionKind(['data/__groupfolders/7/versions/83', 'data/__groupfolders/7/versions/84']));
 	}
 
 	public function testDeletedAndVersionNames(): void {

@@ -472,7 +472,7 @@ final class AdminApiController extends Controller {
 		if (!in_array($mode, [RestoreService::MODE_NEW_FOLDER, RestoreService::MODE_MERGE, RestoreService::MODE_REPLACE], true)
 			|| count($paths) > self::RESTORE_MAX_PATHS
 			|| ($kind = $this->restore->selectionKind($paths)) === null
-			|| (in_array($kind, ['trash', 'versions'], true) && $mode !== RestoreService::MODE_NEW_FOLDER)) {
+			|| (RestoreService::isHistory($kind) && $mode !== RestoreService::MODE_NEW_FOLDER)) {
 			return new JSONResponse(['error' => 'Invalid path or mode'], Http::STATUS_BAD_REQUEST);
 		}
 		try {

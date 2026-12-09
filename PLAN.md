@@ -595,6 +595,11 @@ in README "Known limitations":
      naar v1.3.0").
   8a. Prullenbak en versies van een Team-map zelf terugzetten (`__groupfolders/<id>/trash|versions`,
      vervolg op punt 11d; besluit 2026-12-04: naar 1.3.0).
+     **Gebouwd 2026-12-09:** zoals bij een gebruiker, naar een nieuwe map in de Team-map, alleen met
+     new-folder. Op schijf: met aparte opslag (standaard sinds groupfolders 20) `__groupfolders/<id>/trash`
+     en `/versions`, anders `__groupfolders/trash/<id>` en `versions/<id>`. Versies staan per bestands-id
+     (`<id>/<tijd>`); het pad komt uit de filecache in de databasedump van het herstelpunt, en anders
+     blijft "file <id>". Bij het bladeren zie je nog die nummers, niet de bestandsnamen.
   8b. Eén `backup:restore:db --tables` tegelijk: een exclusieve lock voor de hele installatie, genomen
      vóór het lezen en aanzetten van de onderhoudsmodus en vrijgegeven na het uitzetten
      (reviewbevinding PR #37; besluit 2026-12-07: naar 1.3.0). Nu kunnen twee restores die vrijwel

@@ -24,6 +24,8 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
 - Restore several files and folders in one go: tick them in a folder on the Restore page, or tick
   **Select all**; `occ backup:restore` takes several paths in one folder. One mode for all; with
   **New folder** they all go into the same new folder.
+- Restore the deleted files and older versions of a Team folder, into a new folder in the Team folder,
+  as for a user. Older versions get the path of their file back.
 - A read-only status address for monitoring tools, with a key of its own, off until you create the key
   under **Settings**: one overall status (`ok` or `nok`), and per location the last successful backup,
   its size and whether the last backup succeeded.
