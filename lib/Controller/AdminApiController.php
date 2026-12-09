@@ -108,6 +108,9 @@ final class AdminApiController extends Controller {
 		return new JSONResponse(['enabled' => $enabled]);
 	}
 
+	/** Items of one folder restored in one go: a whole folder is one item. */
+	private const RESTORE_MAX_PATHS = 1000;
+
 	/** Seconds of backup work one tick() does: well within a normal web request. */
 	public const TICK_SECONDS = 10.0;
 	/** Seconds one request for the Bin reads, before the page shows how far it is and asks for more. */
@@ -458,11 +461,17 @@ final class AdminApiController extends Controller {
 		}
 	}
 
-	/** Queue a restore of user files, deleted files, versions or a Team folder (RestoreService::restoreKind()); it runs as a background job and shows up in the runs. */
+	/**
+	 * Queue a restore of user files, deleted files, versions or a Team folder (RestoreService::restoreKind()); it runs as a background job and shows up in the runs.
+	 *
+	 * @param array<array-key, mixed> $paths instead of $path: several in one folder (RestoreService::selectionKind())
+	 */
 	#[PasswordConfirmationRequired]
-	public function startRestore(int $targetId, string $snapshotId, string $path, string $mode = RestoreService::MODE_NEW_FOLDER): JSONResponse {
+	public function startRestore(int $targetId, string $snapshotId, string $path = '', string $mode = RestoreService::MODE_NEW_FOLDER, array $paths = []): JSONResponse {
+		$paths = $paths === [] ? [$path] : array_values(array_map('strval', $paths));
 		if (!in_array($mode, [RestoreService::MODE_NEW_FOLDER, RestoreService::MODE_MERGE, RestoreService::MODE_REPLACE], true)
-			|| ($kind = $this->restore->restoreKind($path)) === null
+			|| count($paths) > self::RESTORE_MAX_PATHS
+			|| ($kind = $this->restore->selectionKind($paths)) === null
 			|| (in_array($kind, ['trash', 'versions'], true) && $mode !== RestoreService::MODE_NEW_FOLDER)) {
 			return new JSONResponse(['error' => 'Invalid path or mode'], Http::STATUS_BAD_REQUEST);
 		}
@@ -476,7 +485,7 @@ final class AdminApiController extends Controller {
 		$run->setKind('restore');
 		$run->setStatus(Run::RUNNING);
 		$run->setPhase('queued');
-		$run->setState(json_encode(['snapshot' => $snapshotId, 'path' => $path, 'mode' => $mode,
+		$run->setState(json_encode(['snapshot' => $snapshotId, 'path' => $paths[0], 'paths' => $paths, 'mode' => $mode,
 			'by' => $this->session->getUser()?->getUID()], JSON_THROW_ON_ERROR));
 		$run->setSnapshotId($snapshotId);
 		$run->setStartedAt(time());

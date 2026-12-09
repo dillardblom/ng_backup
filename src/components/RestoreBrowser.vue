@@ -4,7 +4,7 @@
 -->
 <template>
 	<NcSettingsSection :name="t('ng_backup', 'Restore')"
-		:description="t('ng_backup', 'Pick a restore point and a folder or file: a user\'s files, deleted files (files_trashbin) or older versions (files_versions), or a Team folder (__groupfolders). Restores run in the background and go through Nextcloud, so overwritten files keep their old content as a version and removed files go to the trash.')">
+		:description="t('ng_backup', 'Pick a restore point and tick files and folders in one folder, or select the folder itself: a user\'s files, deleted files (files_trashbin) or older versions (files_versions), or a Team folder (__groupfolders). Restores run in the background and go through Nextcloud, so overwritten files keep their old content as a version and removed files go to the trash.')">
 		<div class="ngb-row">
 			<NcSelect v-model="target" :options="status.targets" label="name" :input-label="t('ng_backup', 'Location')" :clearable="false" />
 			<NcSelect v-if="target" v-model="snapshot" :options="snapshots" label="displayLabel" class="ngb-snapshot" :input-label="t('ng_backup', 'Restore point')" :clearable="false" />
@@ -30,15 +30,23 @@
 				<table class="ngb-entries">
 					<thead>
 						<tr>
+							<th class="ngb-tick">
+								<NcCheckboxRadioSwitch v-if="here && restorable.length > 1" :model-value="checked.length === restorable.length"
+									:indeterminate="checked.length > 0 && checked.length < restorable.length" :aria-label="t('ng_backup', 'Select all')"
+									@update:model-value="selectAll" />
+							</th>
 							<th>{{ t('ng_backup', 'Name') }}</th>
 							<th class="ngb-num">{{ t('ng_backup', 'Size') }}</th>
 							<th class="ngb-num">{{ t('ng_backup', 'Files') }}</th>
 							<th>{{ t('ng_backup', 'Modified') }}</th>
-							<th><span class="hidden-visually">{{ t('ng_backup', 'Actions') }}</span></th>
 						</tr>
 					</thead>
 					<tbody>
-						<tr v-for="item in items" :key="item.name" :class="{ selected: selected === join(item.name) }">
+						<tr v-for="item in items" :key="item.name" :class="{ selected: checked.includes(join(item.name)) }">
+							<td class="ngb-tick">
+								<NcCheckboxRadioSwitch v-if="item.restore" :model-value="checked.includes(join(item.name))"
+									:aria-label="t('ng_backup', 'Select {name}', { name: item.name })" @update:model-value="tick(item, $event)" />
+							</td>
 							<td>
 								<NcButton v-if="item.type === 'dir'" variant="tertiary" @click="open(join(item.name))">📁 {{ item.name }}</NcButton>
 								<span v-else class="ngb-file">📄 {{ item.name }}</span>
@@ -46,18 +54,17 @@
 							<td class="ngb-num ngb-muted">{{ formatSize(item.size) }}</td>
 							<td class="ngb-num ngb-muted">{{ item.type === 'dir' ? item.files : '' }}</td>
 							<td class="ngb-muted">{{ item.mtime ? formatDateTime(item.mtime) : '' }}</td>
-							<td>
-								<NcButton v-if="item.restore" variant="tertiary" @click="select(join(item.name), item.restore)">{{ t('ng_backup', 'Select') }}</NcButton>
-							</td>
 						</tr>
 					</tbody>
 				</table>
 			</div>
 			<p v-else-if="!error" class="ngb-muted">{{ t('ng_backup', 'This folder is empty.') }}</p>
-			<NcButton v-if="here && path !== selected" variant="tertiary" @click="select(path, here)">{{ t('ng_backup', 'Select this folder') }}</NcButton>
+			<NcButton v-if="here && !wholeFolder" variant="tertiary" @click="selectFolder">{{ t('ng_backup', 'Select this folder') }}</NcButton>
 
-			<div v-if="selected" class="ngb-restore">
-				<p>{{ t('ng_backup', 'Selected: {path}, from the restore point of {date}', { path: selected, date: snapshotLabel(snapshot) }) }}</p>
+			<div v-if="selection.length" class="ngb-restore">
+				<p v-if="selection.length === 1">{{ t('ng_backup', 'Selected: {path}, from the restore point of {date}', { path: selection[0], date: snapshotLabel(snapshot) }) }}</p>
+				<p v-else>{{ n('ng_backup', 'Selected: {count} item in {path}, from the restore point of {date}', 'Selected: {count} items in {path}, from the restore point of {date}', selection.length, { count: selection.length, path, date: snapshotLabel(snapshot) }) }}</p>
+				<p v-if="selection.length > 1 && mode === 'new-folder'" class="ngb-muted">{{ t('ng_backup', 'They all go into the same new folder.') }}</p>
 				<p v-if="kindNote" class="ngb-muted">{{ kindNote }}</p>
 				<NcCheckboxRadioSwitch v-for="m in availableModes" :key="m.id" v-model="mode" :value="m.id" type="radio" name="ngb-mode">{{ m.label }}</NcCheckboxRadioSwitch>
 				<NcButton variant="primary" :disabled="busy" @click="restore">{{ t('ng_backup', 'Restore') }}</NcButton>
@@ -70,7 +77,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { t } from '@nextcloud/l10n'
+import { n, t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
@@ -92,7 +99,9 @@ const snapshot = ref(null)
 const path = ref('data')
 const items = ref([])
 const loading = ref(false)
-const selected = ref('')
+// Ticked rows of the open folder (their paths), or the open folder itself; neither survives opening another folder.
+const checked = ref([])
+const wholeFolder = ref(false)
 const mode = ref('new-folder')
 const busy = ref(false)
 const error = ref('')
@@ -110,13 +119,27 @@ const snapshotLabel = (s) => (s.pinned ? '📌 ' : '') + formatDateTime(s.create
 const join = (name) => path.value + '/' + name
 // What the open folder and the selection restore to (files, trash, versions, team), from the server
 const here = ref(null)
-const selectedKind = ref(null)
-function select(p, kind) {
-	selected.value = p
-	selectedKind.value = kind
+const restorable = computed(() => items.value.filter((item) => item.restore))
+const selection = computed(() => wholeFolder.value ? [path.value] : checked.value)
+const selectedKind = computed(() => wholeFolder.value ? here.value : (restorable.value.find((item) => join(item.name) === checked.value[0])?.restore ?? null))
+watch(selectedKind, (kind) => {
 	if (kind === 'trash' || kind === 'versions') {
 		mode.value = 'new-folder'
 	}
+})
+// Several only where the open folder can be restored itself: they then restore in one go (RestoreService::selectionKind()).
+function tick(item, on) {
+	const p = join(item.name)
+	wholeFolder.value = false
+	checked.value = on ? (here.value ? [...checked.value.filter((c) => c !== p), p] : [p]) : checked.value.filter((c) => c !== p)
+}
+function selectAll(on) {
+	wholeFolder.value = false
+	checked.value = on ? restorable.value.map((item) => join(item.name)) : []
+}
+function selectFolder() {
+	checked.value = []
+	wholeFolder.value = true
 }
 const availableModes = computed(() => (selectedKind.value === 'trash' || selectedKind.value === 'versions') ? modes.slice(0, 1) : modes)
 const kindNote = computed(() => ({
@@ -135,7 +158,7 @@ watch(target, async (tg) => {
 	snapshots.value = list.map(s => ({ ...s, displayLabel: snapshotLabel(s) }))
 	snapshot.value = snapshots.value[0] ?? null
 }, { immediate: true })
-watch(snapshot, (s) => { selected.value = ''; note.value = s?.note ?? ''; open('data') })
+watch(snapshot, (s) => { note.value = s?.note ?? ''; open('data') })
 
 // Changes the snapshot in place: choosing another one, which opens its folders again, is not needed
 async function mark(call, change) {
@@ -168,6 +191,8 @@ async function open(p) {
 	}
 	const mine = ++request
 	path.value = p
+	checked.value = []
+	wholeFolder.value = false
 	items.value = [] // if this fails, the rows of the folder before must not be selectable under this path
 	here.value = null
 	loading.value = true
@@ -194,7 +219,7 @@ async function restore() {
 	error.value = message.value = ''
 	try {
 		await confirmPassword()
-		await api.startRestore(target.value.id, snapshot.value.id, selected.value, mode.value)
+		await api.startRestore(target.value.id, snapshot.value.id, selection.value, mode.value)
 		message.value = t('ng_backup', 'Restore queued. It runs with the next cron job; progress is shown under Backups.')
 		emit('changed')
 	} catch (e) {
@@ -218,6 +243,7 @@ async function restore() {
 .ngb-entries .ngb-num { text-align: end; white-space: nowrap; }
 .ngb-entries tbody tr:hover { background: var(--color-background-hover); }
 .ngb-entries tr.selected { background: var(--color-primary-element-light); }
+.ngb-entries .ngb-tick { width: 44px; padding: 0; }
 .ngb-file { padding-inline-start: 12px; overflow-wrap: anywhere; }
 .ngb-muted { color: var(--color-text-maxcontrast); }
 .ngb-restore { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-width: 700px; }

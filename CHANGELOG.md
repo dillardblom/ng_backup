@@ -21,6 +21,9 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
 - A weekly quick check of the newest restore point, per location. It is off by default: turn it on
   when you add a location. **For locations you already have it stays off after the update**; turn it on
   with **Edit** next to the location.
+- Restore several files and folders in one go: tick them in a folder on the Restore page, or tick
+  **Select all**; `occ backup:restore` takes several paths in one folder. One mode for all; with
+  **New folder** they all go into the same new folder.
 - A read-only status address for monitoring tools, with a key of its own, off until you create the key
   under **Settings**: one overall status (`ok` or `nok`), and per location the last successful backup,
   its size and whether the last backup succeeded.

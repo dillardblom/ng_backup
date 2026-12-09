@@ -44,6 +44,22 @@ class RestoreKindTest extends TestCase {
 		$this->assertNull($s->restoreKind('data/__groupfolders/30/x'));
 	}
 
+	public function testSelections(): void {
+		$s = $this->service();
+		$this->assertSame('files', $s->selectionKind(['data/alice/files/Docs/a.txt', 'data/alice/files/Docs/Sub']));
+		$this->assertSame('files', $s->selectionKind(['data/alice/files/a.txt', 'data/alice/files/b.txt']), 'in the root of the files');
+		$this->assertSame('trash', $s->selectionKind(['data/alice/files_trashbin/files/a.d1700000000', 'data/alice/files_trashbin/files/b.d1700000000']));
+		$this->assertSame('team', $s->selectionKind(['data/__groupfolders/3/a', 'data/__groupfolders/3/b']));
+		$this->assertSame('files', $s->selectionKind(['data/alice/files']), 'one path: as restoreKind()');
+		$this->assertNull($s->selectionKind([]));
+		$this->assertNull($s->selectionKind(['data/alice/files/a', 'data/alice/files/a']), 'twice the same');
+		$this->assertNull($s->selectionKind(['data/alice/files/a', 'data/alice/files/Docs/b']), 'two folders');
+		$this->assertNull($s->selectionKind(['data/alice/files', 'data/alice/files_versions']), 'of two kinds, in a folder that is none');
+		$this->assertNull($s->selectionKind(['data/alice/files', 'data/bob/files']), 'two users');
+		$this->assertNull($s->selectionKind(['data/alice/files/a', 'data/alice/files/../b']), 'not a safe path');
+		$this->assertNull($s->selectionKind(['data/__groupfolders/3', 'data/__groupfolders/7/files']), 'two Team folders');
+	}
+
 	public function testDeletedAndVersionNames(): void {
 		$t = 1700000000;
 		$d = date('Y-m-d H.i.s', $t);

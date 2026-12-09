@@ -310,7 +310,7 @@ a 👍 on its issue helps decide what comes first.
 
 **1.3.0**
 - Restoring the deleted files and older versions of a Team folder.
-- Selecting several files and folders in a folder and restoring them in one go.
+- Selecting several files and folders in a folder and restoring them in one go. Built, not released yet.
 - Checking a backup from the web interface: buttons for the quick check and the deep check (downloads
   and decrypts everything), and a weekly quick check per location. Built, not released yet; in
   released versions only with `occ backup:verify`.

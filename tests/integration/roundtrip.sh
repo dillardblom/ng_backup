@@ -85,6 +85,21 @@ occ backup:restore ci "$SNAP" "data/$U/files/Docs" -m replace >/dev/null || fail
 $X sh -c "test -d $DATA/$U/files/Docs/Empty/Nested" || fail "replace did not bring back the empty folder, or moved it to the trash"
 ok "empty folders: restored in each mode, by themselves and shown when browsing"
 
+# Several items of one folder in one go: replace only within them, new-folder all in one new folder.
+$X sh -c "cd $DATA/$U/files && rm Docs/f2.bin && echo extra > Docs/Sub/extra2.txt && echo outside > Docs/outside.txt"
+occ files:scan "$U" >/dev/null
+occ backup:restore ci "$SNAP" "data/$U/files/Docs/f2.bin" "data/$U/files/Docs/Sub" -m replace >/dev/null || fail "restore of two items (replace)"
+$X sh -c "test -f $DATA/$U/files/Docs/f2.bin" || fail "the selected file did not come back"
+$X sh -c "test -e $DATA/$U/files/Docs/Sub/extra2.txt" && fail "replace left a file in a selected folder"
+[ "$($X cat "$DATA/$U/files/Docs/outside.txt")" = outside ] || fail "replace touched a file next to the selection"
+$X rm "$DATA/$U/files/Docs/outside.txt"; occ files:scan "$U" >/dev/null
+occ backup:restore ci "$SNAP" "data/$U/files/Docs/f3.bin" "data/$U/files/Docs/Sub" >/dev/null || fail "restore of two items (new-folder)"
+[ "$($X sh -c "cd $DATA/$U/files && ls -d Restored\ * | wc -l")" = 2 ] || fail "two items did not go into one new folder"
+$X sh -c "cd $DATA/$U/files && ls -t -d Restored\ * | head -1 | { read -r R; test -f \"\$R/Docs/f3.bin\" && test -f \"\$R/Docs/Sub/note.txt\" && test ! -e \"\$R/Docs/f1.bin\"; }" \
+	|| fail "the new folder does not hold exactly the two items"
+occ backup:restore ci "$SNAP" "data/$U/files/Docs" "data/$U/files_versions/Hist" >/dev/null 2>&1 && fail "items of two folders were restored in one go"
+ok "several items of one folder in one go: replace only within them, new-folder into one folder"
+
 # Deleted files and older versions: into a new folder, the time in their names
 occ backup:restore ci "$SNAP" "data/$U/files_trashbin/files" -m merge >/dev/null 2>&1 && fail "deleted files were restored with merge"
 occ backup:restore ci "$SNAP" "data/$U/files_trashbin/files" >/dev/null || fail "restore of the deleted files"
@@ -224,6 +239,15 @@ occ background-job:execute "$VJOB" --force-execute >/dev/null || fail "run the b
 [ "$(occ backup:status | grep -c ' verify ')" = "$BEFORE" ] || fail "the weekly check started twice in a week"
 api -X PUT -d '{"weekly": false}' "$API/targets/$TID/verify" >/dev/null || fail "turn off the weekly check"
 ok "checks through the API: quick and deep, stopped, no cleanup meanwhile, at most one a week"
+# Several items through the API, as the page starts them, restored by the background job
+$X sh -c "echo broken > $DATA/$U/files/Docs/f4.bin && echo broken > $DATA/$U/files/Docs/f5.bin"; occ files:scan "$U" >/dev/null
+R=$(api -X POST -d "{\"targetId\": $TID, \"snapshotId\": \"$SNAP\", \"paths\": [\"data/$U/files/Docs/f4.bin\", \"data/$U/files/Docs/f5.bin\"], \"mode\": \"merge\"}" "$API/restores" | php -r 'echo json_decode(stream_get_contents(STDIN), true)["id"] ?? "";')
+[ -n "$R" ] || fail "start a restore of two items through the API"
+RJOB=$(occ background-job:list --class='OCA\NgBackup\BackgroundJob\RestoreJob' --output=json | php -r '$j = json_decode(stream_get_contents(STDIN), true); echo end($j)["id"];')
+occ background-job:execute "$RJOB" --force-execute >/dev/null
+[ "$(runfield "$R" status)" = done ] || fail "the restore of two items ended as '$(runfield "$R" status)': $(runfield "$R" error)"
+[ "$($X stat -c %s "$DATA/$U/files/Docs/f4.bin") $($X stat -c %s "$DATA/$U/files/Docs/f5.bin")" = "300000 300000" ] || fail "the two items through the API did not come back"
+ok "several items through the API, by the background job"
 # The status for monitoring tools: closed without a key, few fields, closed again after revoking.
 MON=http://localhost/ocs/v2.php/apps/ng_backup/api/v1/status?format=json
 mon() { $X curl -s -o /tmp/ngb-rt-mon -w '%{http_code}' -H "NGB-Token: $1" "$MON"; }

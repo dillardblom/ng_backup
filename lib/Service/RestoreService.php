@@ -83,7 +83,24 @@ final class RestoreService {
 	 * @return array{restored:int, trashed:int, target:string}
 	 */
 	public function restoreUserFiles(Target $target, string $snapshotId, string $logicalPath, string $mode = self::MODE_NEW_FOLDER, ?callable $progress = null, ?array &$skipped = null, ?string $by = null): array {
-		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $logicalPath, $mode, $progress, &$skipped, $by) {
+		return $this->restorePaths($target, $snapshotId, [$logicalPath], $mode, $progress, $skipped, $by);
+	}
+
+	/**
+	 * Restore several files and folders of one folder in one go, as restoreUserFiles() does one:
+	 * the same mode for all, and with new-folder all in the same new folder. See selectionKind().
+	 *
+	 * @param list<string> $paths
+	 * @return array{restored:int, trashed:int, target:string}
+	 */
+	public function restorePaths(Target $target, string $snapshotId, array $paths, string $mode = self::MODE_NEW_FOLDER, ?callable $progress = null, ?array &$skipped = null, ?string $by = null): array {
+		$kind = $this->selectionKind($paths);
+		if ($kind === null || $paths === []) {
+			throw new \InvalidArgumentException(count($paths) > 1
+				? 'Select files and folders in one folder, of one user, Team folder, trash or version history'
+				: 'Expected a path like data/<user>/files/..., data/<user>/files_trashbin/files/..., data/<user>/files_versions/... or the files of a Team folder (data/__groupfolders/<id>/...)');
+		}
+		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $paths, $kind, $mode, $progress, &$skipped, $by) {
 			$last = time();
 			// Keep the lease alive while files are being written.
 			$beat = function (int $done, int $total, string $name) use ($refresh, $progress, &$last): void {
@@ -95,7 +112,7 @@ final class RestoreService {
 					$progress($done, $total, $name);
 				}
 			};
-			return $this->doRestoreUserFiles($target, $snapshotId, $logicalPath, $mode, $beat, $skipped, $by);
+			return $this->doRestoreUserFiles($target, $snapshotId, $paths, $kind, $mode, $beat, $skipped, $by);
 		// Refreshed per file written; reading the file list of a large restore point first, or a run
 		// of files that cannot be read, can take longer than 10 minutes without one.
 		}, 7200);
@@ -128,28 +145,57 @@ final class RestoreService {
 		return null;
 	}
 
-	/** @param array<string, string>|null $skipped see Repository::restore() */
-	private function doRestoreUserFiles(Target $target, string $snapshotId, string $logicalPath, string $mode, ?callable $progress, ?array &$skipped, ?string $by): array {
-		$kind = $this->restoreKind($logicalPath);
+	/**
+	 * What a selection restores to (see restoreKind()), or null when it cannot be restored in one go:
+	 * one path, or several in the same folder, which is itself in the files of one user or Team
+	 * folder, or in one trash or version history.
+	 *
+	 * @param list<string> $paths
+	 */
+	public function selectionKind(array $paths): ?string {
+		if ($paths === [] || count(array_unique($paths)) !== count($paths)) {
+			return null;
+		}
+		if (count($paths) === 1) {
+			return $this->restoreKind($paths[0]);
+		}
+		$parent = dirname($paths[0]);
+		$kind = $this->restoreKind($parent);
+		foreach ($paths as $path) {
+			if (dirname($path) !== $parent || $this->restoreKind($path) !== $kind) {
+				return null;
+			}
+		}
+		return $kind;
+	}
+
+	/**
+	 * @param non-empty-list<string> $paths checked by selectionKind()
+	 * @param array<string, string>|null $skipped see Repository::restore()
+	 */
+	private function doRestoreUserFiles(Target $target, string $snapshotId, array $paths, string $kind, string $mode, ?callable $progress, ?array &$skipped, ?string $by): array {
 		if ($kind === 'trash' || $kind === 'versions') {
 			if ($mode !== self::MODE_NEW_FOLDER) {
 				throw new \InvalidArgumentException('Deleted files and older versions are restored into a new folder only (mode new-folder)');
 			}
-			return $this->restoreHistory($target, $snapshotId, $logicalPath, $kind, $progress, $skipped);
+			return $this->restoreHistory($target, $snapshotId, $paths, $kind, $progress, $skipped);
 		}
+		// Several: the folder they are in, restored with only them in it.
+		$only = count($paths) > 1 ? array_map('basename', $paths) : null;
+		$logicalPath = $only === null ? $paths[0] : dirname($paths[0]);
 		if ($kind === 'team') {
 			preg_match('#^data/__groupfolders/(\d+)#', $logicalPath, $m);
 			$id = (int)$m[1];
 			$root = (string)$this->teamFolders->sourceRoot($id);
 			[$base, $writer] = $this->teamFolders->writableFolder($id, $by);
 			return $this->restoreInto($target, $snapshotId, $base, $root, trim(substr($logicalPath, strlen($root)), '/'), null, $mode, $progress, $skipped,
-				'Team folder ' . $base->getName() . ' (written as ' . $writer . ')');
+				'Team folder ' . $base->getName() . ' (written as ' . $writer . ')', $only);
 		}
 		if ($kind !== 'files' || !preg_match('#^data/([^/]+)/files(?:/(.*))?$#', $logicalPath, $m)) {
 			throw new \InvalidArgumentException('Expected a path like data/<user>/files/..., data/<user>/files_trashbin/files/..., data/<user>/files_versions/... or the files of a Team folder (data/__groupfolders/<id>/...)');
 		}
 		[$uid, $rel] = [$m[1], trim($m[2] ?? '', '/')];
-		return $this->restoreInto($target, $snapshotId, $this->root->getUserFolder($uid), 'data/' . $uid . '/files', $rel, $uid, $mode, $progress, $skipped, $uid);
+		return $this->restoreInto($target, $snapshotId, $this->root->getUserFolder($uid), 'data/' . $uid . '/files', $rel, $uid, $mode, $progress, $skipped, $uid, $only);
 	}
 
 	/**
@@ -158,11 +204,15 @@ final class RestoreService {
 	 * @param string|null $uid the user whose files these are; null for a Team folder (its files
 	 *                         encrypted by server-side encryption are then refused, per file)
 	 * @param array<string, string>|null $skipped see Repository::restore()
+	 * @param list<string>|null $only names in $rel: only these are restored, as if they were all it holds
 	 * @return array{restored:int, trashed:int, target:string}
 	 */
-	private function restoreInto(Target $target, string $snapshotId, Folder $userFolder, string $root, string $rel, ?string $uid, string $mode, ?callable $progress, ?array &$skipped, string $label): array {
+	private function restoreInto(Target $target, string $snapshotId, Folder $userFolder, string $root, string $rel, ?string $uid, string $mode, ?callable $progress, ?array &$skipped, string $label, ?array $only = null): array {
 		$repo = $this->targets->repository($target);
 		$source = $root . ($rel === '' ? '' : '/' . $rel);
+		$selected = $only === null ? null : array_flip($only);
+		// Whether a path relative to $source is part of the restore ('' is $source itself)
+		$within = static fn (string $relative): bool => $selected === null || ($relative !== '' && isset($selected[explode('/', $relative, 2)[0]]));
 
 		$entries = [];
 		$single = false;
@@ -179,10 +229,10 @@ final class RestoreService {
 			} elseif ($inUser) {
 				break;
 			}
-			if ($e['p'] === $source) {
+			if ($e['p'] === $source && $selected === null) {
 				$single = true;
 				$entries[''] = $e;
-			} elseif (str_starts_with($e['p'], $source . '/')) {
+			} elseif (str_starts_with($e['p'], $source . '/') && $within(substr($e['p'], strlen($source) + 1))) {
 				$entries[substr($e['p'], strlen($source) + 1)] = $e;
 			} elseif (str_starts_with($e['p'], $keysSource . '/')) {
 				$keyEntries[substr($e['p'], strlen($keysSource) + 1)] = $e;
@@ -216,9 +266,9 @@ final class RestoreService {
 		/** @var array<array-key, int> $emptyDirs modification times; a folder called "2026" is an integer key */
 		$emptyDirs = [];
 		foreach ($single ? [] : $repo->emptyDirs($snapshotId) as [$dir, $mtime]) {
-			if ($dir === $source) {
+			if ($dir === $source && $selected === null) {
 				$emptyDirs[''] = $mtime;
-			} elseif (str_starts_with($dir, $source . '/')) {
+			} elseif (str_starts_with($dir, $source . '/') && $within(substr($dir, strlen($source) + 1))) {
 				$emptyDirs[substr($dir, strlen($source) + 1)] = $mtime;
 			}
 		}
@@ -244,7 +294,7 @@ final class RestoreService {
 		$newFolders = [];
 		foreach ($single ? [] : $repo->folderTimes($snapshotId) as [$dir, $mtime]) {
 			$relative = $dir === $source ? '' : (str_starts_with($dir, $source . '/') ? substr($dir, strlen($source) + 1) : null);
-			if ($relative !== null && ($relative === '' ? !$destExisted : !$dest->nodeExists($relative))) {
+			if ($relative !== null && $within($relative) && ($relative === '' ? !$destExisted : !$dest->nodeExists($relative))) {
 				$newFolders[$relative] = $mtime;
 			}
 		}
@@ -289,7 +339,16 @@ final class RestoreService {
 
 		$trashed = 0;
 		if ($mode === self::MODE_REPLACE && !$single) {
-			$trashed = $this->trashExtras($dest, '', array_flip(array_keys($names)) + $emptyDirs);
+			$keep = array_flip(array_keys($names)) + $emptyDirs;
+			if ($selected === null) {
+				$trashed = $this->trashExtras($dest, '', $keep);
+			}
+			// Only within the selected folders: what is next to them in this folder is not selected.
+			foreach ($only ?? [] as $name) {
+				if ($dest->nodeExists($name) && ($node = $dest->get($name)) instanceof Folder && (isset($emptyDirs[$name]) || self::hasUnder($keep, $name))) {
+					$trashed += $this->trashExtras($node, $name, $keep);
+				}
+			}
 		}
 		// Last and deepest first: a change in a folder also touches the folders above it.
 		foreach (array_reverse($newFolders, true) as $dir => $mtime) {
@@ -308,11 +367,20 @@ final class RestoreService {
 	 * "Restored <date> (versions)" with "report (version <date>).odt", each in its own folder
 	 * path. Not back into the trash or the version history: those have their own records.
 	 *
+	 * @param non-empty-list<string> $paths in one folder (selectionKind())
 	 * @param array<string, string>|null $skipped see Repository::restore()
 	 * @return array{restored:int, trashed:int, target:string}
 	 */
-	private function restoreHistory(Target $target, string $snapshotId, string $logicalPath, string $kind, ?callable $progress, ?array &$skipped): array {
-		preg_match('#^data/([^/]+)/#', $logicalPath, $m);
+	private function restoreHistory(Target $target, string $snapshotId, array $paths, string $kind, ?callable $progress, ?array &$skipped): array {
+		preg_match('#^data/([^/]+)/#', $paths[0], $m);
+		$selected = static function (string $path) use ($paths): bool {
+			foreach ($paths as $p) {
+				if ($path === $p || str_starts_with($path, $p . '/')) {
+					return true;
+				}
+			}
+			return false;
+		};
 		$uid = $m[1];
 		$root = 'data/' . $uid . ($kind === 'trash' ? '/files_trashbin/files' : '/files_versions');
 		$repo = $this->targets->repository($target);
@@ -326,19 +394,19 @@ final class RestoreService {
 			} elseif ($inUser) {
 				break;
 			}
-			if (($e['p'] === $logicalPath || str_starts_with($e['p'], $logicalPath . '/')) && str_starts_with($e['p'], $root . '/')) {
+			if ($selected($e['p']) && str_starts_with($e['p'], $root . '/')) {
 				$found[$kind === 'trash' ? self::deletedName(substr($e['p'], strlen($root) + 1)) : self::versionName(substr($e['p'], strlen($root) + 1))] = $e;
 			}
 		}
 		/** @var array<array-key, int> $emptyDirs folders without anything in them, with their times (the trash only) */
 		$emptyDirs = [];
 		foreach ($kind === 'trash' ? $repo->emptyDirs($snapshotId) : [] as [$dir, $mtime]) {
-			if (($dir === $logicalPath || str_starts_with($dir, $logicalPath . '/')) && str_starts_with($dir, $root . '/')) {
+			if ($selected($dir) && str_starts_with($dir, $root . '/')) {
 				$emptyDirs[self::deletedName(substr($dir, strlen($root) + 1), true)] = $mtime;
 			}
 		}
 		if ($found === [] && $emptyDirs === []) {
-			throw new NotFoundException("No files at $logicalPath in snapshot $snapshotId");
+			throw new NotFoundException('No files at ' . implode(', ', $paths) . " in snapshot $snapshotId");
 		}
 		/** @psalm-suppress MissingDependency IRootFolder extends a private interface; the same as for $this->root elsewhere */
 		$userFolder = $this->root->getUserFolder($uid);
@@ -688,6 +756,16 @@ final class RestoreService {
 				}
 			}
 		}
+	}
+
+	/** @param array<array-key, mixed> $keep */
+	private static function hasUnder(array $keep, string $folder): bool {
+		foreach (array_keys($keep) as $k) {
+			if (str_starts_with((string)$k, $folder . '/')) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private function trashExtras(Folder $folder, string $prefix, array $keep): int {

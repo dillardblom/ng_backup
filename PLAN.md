@@ -612,6 +612,13 @@ in README "Known limitations":
      vervalt bij het openen van een andere map. Bij het bouwen: bij "nieuwe map" alles in dezelfde nieuwe
      map; de run meldt per onderdeel wat niet lukte; alleen onderdelen van dezelfde soort samen
      (bestanden, prullenbak, versies, Team-map). Voorstel: ook `occ backup:restore` met meer paden.
+     **Gebouwd 2026-12-09** (`RestoreService::restorePaths()`, `selectionKind()`): de selectie wordt
+     teruggezet als de map waarin ze staat, met alleen de gekozen onderdelen, dus het herstelpunt wordt
+     één keer gelezen. Meerdere alleen in een map die zelf terug te zetten is (binnen de bestanden van één
+     gebruiker of Team-map, één prullenbak of één versiegeschiedenis), en hooguit 1000 per keer. Bij
+     replace gaat alleen wat ín de gekozen mappen extra is naar de prullenbak. `occ backup:restore` neemt
+     meer paden. Zoals bij één onderdeel stopt de run bij een beschadigd bestand; met `--salvage` (occ)
+     gaat hij door en meldt hij per bestand wat niet lukte.
   8d. Controle van een herstelpunt via de beheerpagina (verzoek van een gebruiker zonder `occ`; besluit
      2026-12-08): nu kan het alleen met `occ backup:verify`. Twee knoppen achter elke geslaagde backup:
      "Verify" (snel: index opnieuw gelezen, alle blokken en packs aanwezig) en "Verify deep" (downloadt
