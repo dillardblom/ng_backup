@@ -450,12 +450,18 @@ final class AdminApiController extends Controller {
 	public function browse(int $targetId, string $snapshotId, string $path = ''): JSONResponse {
 		try {
 			$path = trim($path, '/');
-			$items = $this->restore->browse($this->targets->get((string)$targetId), $snapshotId, $path);
+			$target = $this->targets->get((string)$targetId);
+			$items = $this->restore->browse($target, $snapshotId, $path);
+			$restore = $path === '' ? null : $this->restore->restoreKind($path);
+			$namesError = null;
+			if ($restore === 'team-versions') {
+				[$items, $namesError] = $this->restore->versionLabels($target, $snapshotId, $path, $items);
+			}
 			foreach ($items as &$item) {
 				$item['restore'] = $this->restore->restoreKind(($path === '' ? '' : $path . '/') . $item['name']);
 			}
 			unset($item);
-			return new JSONResponse(['items' => $items, 'restore' => $path === '' ? null : $this->restore->restoreKind($path)]);
+			return new JSONResponse(['items' => $items, 'restore' => $restore, 'namesError' => $namesError]);
 		} catch (\Throwable $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}

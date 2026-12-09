@@ -78,6 +78,57 @@ final class RestoreService {
 	}
 
 	/**
+	 * A Team folder keeps the older versions of a file under the file's number ("<id>/<time>", see
+	 * historyNames()). When its version folder (TeamFolders::historyRoot()) is listed, the path of
+	 * each file is added as 'label', from the file cache in the restore point's database dump: read
+	 * once, then kept with the listings (BrowseCache::names()). Labelled items come first, by label.
+	 *
+	 * @param list<array{name:string, type:string, size:int, mtime:int|null, files:int}> $items browse() of $path
+	 * @return array{0: list<array{name:string, type:string, size:int, mtime:int|null, files:int, label?:string}>, 1: ?string}
+	 *         the items, and why the names could not be read (the numbers are shown then)
+	 */
+	public function versionLabels(Target $target, string $snapshotId, string $path, array $items): array {
+		$path = trim($path, '/');
+		if (!preg_match('#^data/__groupfolders/(?:versions/(\d+)|(\d+)/versions)$#', $path, $m)) {
+			return [$items, null];
+		}
+		$id = (int)($m[1] !== '' ? $m[1] : $m[2]);
+		if ($this->teamFolders->historyRoot($id, 'versions') !== $path) {
+			return [$items, null];
+		}
+		$ids = [];
+		foreach ($items as $item) {
+			if ($item['type'] === 'dir' && preg_match('/^\d+$/', $item['name'])) {
+				$ids[] = (int)$item['name'];
+			}
+		}
+		if ($ids === []) {
+			return [$items, null];
+		}
+		// How the file cache names its files: on a storage of its own, or in the root storage (as restoreHistory())
+		$prefix = ($this->teamFolders->find($id)['separate'] ?? false) ? 'files/' : '__groupfolders/' . $id . '/';
+		try {
+			$names = $this->browseCache->names($target, $snapshotId, $path . "\n" . $prefix,
+				fn (): array => EncryptedFiles::teamPaths($this->targets->repository($target), $snapshotId, $ids, $prefix));
+		} catch (\Throwable $e) {
+			return [$items, $e->getMessage()];
+		}
+		foreach ($items as &$item) {
+			if ($item['type'] === 'dir' && preg_match('/^\d+$/', $item['name']) && isset($names[(int)$item['name']])) {
+				$item['label'] = $names[(int)$item['name']];
+			}
+		}
+		unset($item);
+		usort($items, static function (array $a, array $b): int {
+			if (isset($a['label']) !== isset($b['label'])) {
+				return isset($a['label']) ? -1 : 1;
+			}
+			return strnatcasecmp($a['label'] ?? '', $b['label'] ?? '') ?: strnatcmp($a['name'], $b['name']);
+		});
+		return [$items, null];
+	}
+
+	/**
 	 * Restore user files from "data/<uid>/files[/<path>]" into that user's Nextcloud files.
 	 *
 	 * @return array{restored:int, trashed:int, target:string}

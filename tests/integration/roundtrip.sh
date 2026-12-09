@@ -145,6 +145,7 @@ occ backup:restore ci "$SNAP" "$GV" >/dev/null || fail "restore of the Team fold
 # The versions are kept per file id: that of Hist/tv.txt
 GVID=$($X curl -sf -u "$U:Roundtrip-pw-2026" -X PROPFIND -H 'Depth: 0' --data '<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>' \
 	"http://localhost/remote.php/dav/files/$U/Team%20NGB/Hist/tv.txt" | sed -n 's#.*<oc:fileid>\([0-9]*\)</oc:fileid>.*#\1#p')
+occ backup:browse ci "$SNAP" "$GV" | grep -F "$GVID/  (Hist/tv.txt)" >/dev/null || fail "backup:browse does not show the path of file $GVID next to its number: $(occ backup:browse ci "$SNAP" "$GV")"
 GVONE=$(occ backup:browse ci "$SNAP" "$GV/$GVID" | awk -F'|' 'NR>3 && $2 ~ /[0-9]/ {gsub(/ /,"",$2); print $2; exit}')
 occ backup:restore ci "$SNAP" "$GV/$GVID/$GVONE" >/dev/null || fail "restore of one older version of the Team folder"
 [ "$($X sh -c "find '$DATA/__groupfolders/$GF' -path '*/Restored * (versions)*/Hist/tv (version *).txt' | wc -l")" = 2 ] || fail "one older version ($GV/$GVID/$GVONE) is not back under the path of its file: $($X find "$DATA/__groupfolders/$GF" -path '*Restored * (versions)*' -type f)"
@@ -236,6 +237,11 @@ ok "without system cron: warning in backup:status and the API, backup finished b
 # The Bin reads in parts, as the page does (what is in the parts: CatalogTest)
 api "$API/targets/$TID/trash" | php -r '$p = json_decode(stream_get_contents(STDIN), true); exit(is_int($p["total"] ?? null) && is_array($p["items"] ?? null) && count($p["items"]) <= $p["total"] ? 0 : 1);' || fail "the Bin API does not give a total and items"
 ok "the Bin API reads in parts, with a total"
+# The version folder of the Team folder on the page: the path of each file next to its number (kept since backup:browse above)
+api -G --data-urlencode "path=$GV" "$API/targets/$TID/snapshots/$SNAP/browse" | php -r '$b = json_decode(stream_get_contents(STDIN), true);
+  foreach ($b["items"] ?? [] as $i) { if ($i["name"] === $argv[1]) { exit(($i["label"] ?? "") === "Hist/tv.txt" && $b["namesError"] === null && $b["restore"] === "team-versions" ? 0 : 1); } } exit(1);' "$GVID" \
+  || fail "the browse API does not label the version folder of $GVID with Hist/tv.txt"
+ok "the browse API names the files whose versions a Team folder keeps by number"
 
 # Checks from the web interface, moved forward by the page as well: the run ends as $1, with $2 in its error.
 runfield() { api "$API/status" | php -r '$s = json_decode(stream_get_contents(STDIN), true); foreach ($s["runs"] as $r) { if ($r["id"] == $argv[1]) { echo $r[$argv[2]]; } }' "$1" "$2"; }

@@ -85,4 +85,18 @@ class RestoreKindTest extends TestCase {
 		$this->assertSame('Docs/plain.txt', RestoreService::versionName('Docs/plain.txt'));
 		$this->assertSame(".hidden (version $d)", RestoreService::versionName(".hidden.v$t"));
 	}
+
+	public function testVersionLabelsOnlyForTheVersionFolderOfATeamFolderHere(): void {
+		$s = $this->service();
+		$items = [['name' => '83', 'type' => 'dir', 'size' => 1, 'mtime' => null, 'files' => 1]];
+		$target = new \OCA\NgBackup\Db\Target();
+		// Returned as they are without reading anything (the service has no location or cache here)
+		foreach (['data/alice/files_versions', 'data/__groupfolders/7/versions/83', 'data/__groupfolders/versions/7',
+			'data/__groupfolders/9/versions', 'data/__groupfolders/3/versions', 'data/__groupfolders/7/files'] as $path) {
+			$this->assertSame([$items, null], $s->versionLabels($target, 'snap', $path, $items), $path);
+		}
+		$this->assertSame([[['name' => 'a.txt', 'type' => 'file', 'size' => 1, 'mtime' => 1, 'files' => 1]], null],
+			$s->versionLabels($target, 'snap', 'data/__groupfolders/7/versions', [['name' => 'a.txt', 'type' => 'file', 'size' => 1, 'mtime' => 1, 'files' => 1]]),
+			'no numbered folders');
+	}
 }

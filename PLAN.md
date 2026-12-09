@@ -599,7 +599,10 @@ in README "Known limitations":
      new-folder. Op schijf: met aparte opslag (standaard sinds groupfolders 20.1) `__groupfolders/<id>/trash`
      en `/versions`, anders `__groupfolders/trash/<id>` en `versions/<id>`. Versies staan per bestands-id
      (`<id>/<tijd>`); het pad komt uit de filecache in de databasedump van het herstelpunt, en anders
-     blijft "file <id>". Bij het bladeren zie je nog die nummers, niet de bestandsnamen.
+     blijft "file <id>". Bij het bladeren (pagina en `occ backup:browse`) staat het pad naast het nummer
+     en op de pagina elke versie met zijn datum (2026-12-10): de namen worden de eerste keer uit de dump gelezen en
+     daarna bij de bladerlijsten bewaard (`BrowseCache::names()`). Lukt het lezen niet, dan zie je de
+     nummers met een melding.
   8b. Eén `backup:restore:db --tables` tegelijk: een exclusieve lock voor de hele installatie, genomen
      vóór het lezen en aanzetten van de onderhoudsmodus en vrijgegeven na het uitzetten
      (reviewbevinding PR #37; besluit 2026-12-07: naar 1.3.0). Nu kunnen twee restores die vrijwel

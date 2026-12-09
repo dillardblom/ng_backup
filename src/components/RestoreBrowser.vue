@@ -25,6 +25,9 @@
 					<NcButton variant="tertiary" :disabled="i === crumbs.length - 1" @click="open(crumb.path)">{{ crumb.name }}</NcButton>
 				</template>
 			</div>
+			<p v-if="namesError" class="ngb-muted">
+				{{ t('ng_backup', 'The names of the files could not be read from the database in this restore point, so their numbers are shown: {error}', { error: namesError }) }}
+			</p>
 			<NcLoadingIcon v-if="loading" />
 			<div v-else-if="items.length" class="ngb-table-wrap">
 				<table class="ngb-entries">
@@ -45,11 +48,13 @@
 						<tr v-for="item in items" :key="item.name" :class="{ selected: checked.includes(join(item.name)) }">
 							<td class="ngb-tick">
 								<NcCheckboxRadioSwitch v-if="item.restore" :model-value="checked.includes(join(item.name))"
-									:aria-label="t('ng_backup', 'Select {name}', { name: item.name })" @update:model-value="tick(item, $event)" />
+									:aria-label="t('ng_backup', 'Select {name}', { name: shown(item) })" @update:model-value="tick(item, $event)" />
 							</td>
 							<td>
-								<NcButton v-if="item.type === 'dir'" variant="tertiary" @click="open(join(item.name))">📁 {{ item.name }}</NcButton>
-								<span v-else class="ngb-file">📄 {{ item.name }}</span>
+								<NcButton v-if="item.type === 'dir'" variant="tertiary" @click="open(join(item.name))">
+									📁 {{ shown(item) }}<span v-if="item.label" class="ngb-muted"> ({{ t('ng_backup', 'number {id}', { id: item.name }) }})</span>
+								</NcButton>
+								<span v-else class="ngb-file">📄 {{ shown(item) }}</span>
 							</td>
 							<td class="ngb-num ngb-muted">{{ formatSize(item.size) }}</td>
 							<td class="ngb-num ngb-muted">{{ item.type === 'dir' ? item.files : '' }}</td>
@@ -120,6 +125,14 @@ const marking = ref(false)
 
 const snapshotLabel = (s) => (s.pinned ? '📌 ' : '') + formatDateTime(s.createdAt) + (s.label ? ' – ' + s.label : '') + (s.note ? ' – ' + s.note : '')
 const join = (name) => path.value + '/' + name
+// The older versions of a Team folder are kept per file number, each version under its time: the
+// path of the file from the server (RestoreService::versionLabels()), the time as a date.
+const labels = ref({})
+const namesError = ref('')
+const shown = (item) => item.label
+	?? (here.value === 'team-versions' && item.type === 'file' && /^\d{9,11}$/.test(item.name)
+		? t('ng_backup', 'Version of {date}', { date: formatDateTime(Number(item.name)) })
+		: item.name)
 // What the open folder and the selection restore to (files, trash, versions, team), from the server
 const here = ref(null)
 // Deleted files and older versions: into a new folder only (RestoreService::isHistory())
@@ -151,12 +164,15 @@ const kindNote = computed(() => ({
 	trash: t('ng_backup', 'Deleted files: they go into a new folder "Restored {date} (deleted files)" in the user\'s files, with the time they were deleted in their names. The trash itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
 	versions: t('ng_backup', 'Older versions: they go into a new folder "Restored {date} (versions)" in the user\'s files, with the time of each version in its name. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
 	'team-trash': t('ng_backup', 'Deleted files of a Team folder: they go into a new folder "Restored {date} (deleted files)" in the Team folder, with the time they were deleted in their names. The trash itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
-	'team-versions': t('ng_backup', 'Older versions of a Team folder: they go into a new folder "Restored {date} (versions)" in the Team folder, under the path of their file (or "file <number>" for a file that was deleted before the backup) and with the time of each version in its name. The Team folder keeps them by a number per file. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
+	'team-versions': t('ng_backup', 'Older versions of a Team folder: they go into a new folder "Restored {date} (versions)" in the Team folder, under the path of their file (or "file <number>" for a file that was deleted before the backup) and with the time of each version in its name. The Team folder keeps them by a number per file; the list shows the path of the file next to it. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
 	team: t('ng_backup', 'Team folder: written through the files of a member who can change files in it (you, if you are one), so versions and the trash work as for user files.'),
 })[selectedKind.value] ?? '')
 const crumbs = computed(() => {
 	const parts = path.value.split('/').slice(1)
-	return parts.map((name, i) => ({ name, path: ['data', ...parts.slice(0, i + 1)].join('/') }))
+	return parts.map((name, i) => {
+		const p = ['data', ...parts.slice(0, i + 1)].join('/')
+		return { name: labels.value[p] ?? name, path: p }
+	})
 })
 
 watch(target, async (tg) => {
@@ -165,7 +181,7 @@ watch(target, async (tg) => {
 	snapshots.value = list.map(s => ({ ...s, displayLabel: snapshotLabel(s) }))
 	snapshot.value = snapshots.value[0] ?? null
 }, { immediate: true })
-watch(snapshot, (s) => { note.value = s?.note ?? ''; open('data') })
+watch(snapshot, (s) => { note.value = s?.note ?? ''; labels.value = {}; open('data') })
 
 // Changes the snapshot in place: choosing another one, which opens its folders again, is not needed
 async function mark(call, change) {
@@ -202,6 +218,7 @@ async function open(p) {
 	wholeFolder.value = false
 	items.value = [] // if this fails, the rows of the folder before must not be selectable under this path
 	here.value = null
+	namesError.value = ''
 	loading.value = true
 	error.value = ''
 	try {
@@ -209,6 +226,12 @@ async function open(p) {
 		if (mine === request) {
 			items.value = listing.items
 			here.value = listing.restore
+			namesError.value = listing.namesError ?? ''
+			for (const item of listing.items) {
+				if (item.label) {
+					labels.value[join(item.name)] = item.label
+				}
+			}
 		}
 	} catch (e) {
 		if (mine === request) {
