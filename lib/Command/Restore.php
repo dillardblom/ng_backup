@@ -29,7 +29,7 @@ final class Restore extends Command {
 			->addArgument('target', InputArgument::REQUIRED, 'Location name or id')
 			->addArgument('snapshot', InputArgument::REQUIRED, 'Snapshot id (see backup:list)')
 			->addArgument('path', InputArgument::REQUIRED | InputArgument::IS_ARRAY, 'Path in the snapshot (see backup:browse); several in one folder are restored in one go (with --to-directory: any paths, one after the other)')
-			->addOption('mode', 'm', InputOption::VALUE_REQUIRED, 'new-folder, merge or replace (user files)', RestoreService::MODE_NEW_FOLDER)
+			->addOption('mode', 'm', InputOption::VALUE_REQUIRED, 'new-folder, merge or replace (the files of a user or Team folder)', RestoreService::MODE_NEW_FOLDER)
 			->addOption('to-directory', 'd', InputOption::VALUE_REQUIRED, 'Write to this local directory instead (any path, raw files)')
 			->addOption('salvage', null, InputOption::VALUE_NONE, 'Leave out a file that cannot be read or decrypted, list it at the end and go on, instead of stopping')
 			->setHelp(<<<'HELP'
@@ -43,7 +43,9 @@ separate storage): written through the files of a member who can change files in
 Deleted files (data/<user>/files_trashbin/files/...) and older versions
 (data/<user>/files_versions/...) go into a new folder in the user's files only:
 "Restored <date> (deleted files)" or "Restored <date> (versions)", with the time they were
-deleted or saved in their names.
+deleted or saved in their names. The same for the deleted files and older versions of a Team folder
+(data/__groupfolders/<id>/trash and .../versions, or data/__groupfolders/trash/<id> and
+.../versions/<id> without separate storage), into a new folder in the Team folder.
 
 Examples:
   occ backup:restore offsite 537bf7e9... data/alice/files/Documents

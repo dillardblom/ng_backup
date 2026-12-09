@@ -164,7 +164,8 @@ occ backup:restore offsite <snapshot> config --to-directory=/var/tmp/restore-con
   `data/__groupfolders/versions/<id>`). They go into a new folder in the Team folder, as for a user.
   The Team folder keeps older versions in a folder per file, named with a number. Choose one, or all
   versions. In the new folder each version is under the path of its file. NG Backup reads that path
-  from the database in the restore point.
+  from the database in the restore point. A version of a file that was already deleted at the time of
+  the backup gets the name `file <number> (version <date>)`.
 - Several files and folders: on the Restore page, tick them in the open folder (or tick
   **Select all**), or give several paths to `occ backup:restore`. They must be in the same folder.
   They are restored in one go, with one mode. With `new-folder` they all go into the same new

@@ -24,7 +24,7 @@ use OCP\IDBConnection;
  * On disk a Team folder is data/__groupfolders/<id>, or data/__groupfolders/<id>/files with the
  * option "separate storage" (its trash and versions are then next to "files"; without it they are
  * in data/__groupfolders/trash/<id> and data/__groupfolders/versions/<id>). The app has made every
- * new Team folder with separate storage since version 20.
+ * new Team folder with separate storage since version 20.1.
  *
  * @psalm-suppress MissingDependency IRootFolder extends a private interface (as in RestoreService)
  */

@@ -91,31 +91,35 @@ final class EncryptedFiles {
 	 * dump of the snapshot (a Team folder keeps the versions of a file under its id).
 	 *
 	 * @param list<int> $ids
-	 * @return array<int, string> id => path, for the ids found
-	 * @throws \RuntimeException when the snapshot has no database dump with a file cache
+	 * @param string $prefix how the file cache names the Team folder's files: "files/" on a storage of
+	 *                       its own (separate storage), "__groupfolders/<id>/" in the root storage
+	 * @param ?callable():void $beat called now and then during a long read
+	 * @return array<int, string> id => path, for the ids found; none without a dump with a file cache
 	 */
-	public static function teamPaths(Repository $repo, string $snapshotId, array $ids): array {
+	public static function teamPaths(Repository $repo, string $snapshotId, array $ids, string $prefix, ?callable $beat = null): array {
 		$meta = $repo->snapshotMeta($snapshotId);
-		if (!isset($meta['db']) || !is_string($meta['db'])) {
-			throw new \RuntimeException('This restore point has no database dump');
+		if ($ids === [] || !isset($meta['db']) || !is_string($meta['db'])) {
+			return [];
 		}
 		$manifest = json_decode($repo->getObject($meta['db']), true, 512, JSON_THROW_ON_ERROR);
 		$filecache = $manifest['tables'][(DbDumper::dumpPrefix($manifest) ?? 'oc_') . 'filecache']['blobs'] ?? null;
 		if (!is_array($filecache)) {
-			throw new \RuntimeException('The database dump of this restore point has no file cache');
+			return [];
 		}
 		$wanted = array_flip($ids);
 		$out = [];
+		$read = 0;
 		foreach (self::rows($repo, $filecache) as $row) {
+			if ($beat !== null && ++$read % 10000 === 0) {
+				$beat();
+			}
 			$id = (int)($row['fileid'] ?? 0);
 			if (!isset($wanted[$id])) {
 				continue;
 			}
-			// "files/<path>" on a storage of its own (separate storage), "__groupfolders/<id>/<path>" else
 			$path = (string)($row['path'] ?? '');
-			$path = preg_replace('#^(?:files|__groupfolders/\d+)/#', '', $path, 1, $count);
-			if ($count === 1 && \OCA\NgBackup\Repository\Repository::isSafePath((string)$path)) {
-				$out[$id] = (string)$path;
+			if (str_starts_with($path, $prefix) && \OCA\NgBackup\Repository\Repository::isSafePath(substr($path, strlen($prefix)))) {
+				$out[$id] = substr($path, strlen($prefix));
 			}
 			if (count($out) === count($wanted)) {
 				break;

@@ -151,7 +151,7 @@ const kindNote = computed(() => ({
 	trash: t('ng_backup', 'Deleted files: they go into a new folder "Restored {date} (deleted files)" in the user\'s files, with the time they were deleted in their names. The trash itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
 	versions: t('ng_backup', 'Older versions: they go into a new folder "Restored {date} (versions)" in the user\'s files, with the time of each version in its name. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
 	'team-trash': t('ng_backup', 'Deleted files of a Team folder: they go into a new folder "Restored {date} (deleted files)" in the Team folder, with the time they were deleted in their names. The trash itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
-	'team-versions': t('ng_backup', 'Older versions of a Team folder: they go into a new folder "Restored {date} (versions)" in the Team folder, under the path of their file and with the time of each version in its name. The Team folder keeps them by a number per file. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
+	'team-versions': t('ng_backup', 'Older versions of a Team folder: they go into a new folder "Restored {date} (versions)" in the Team folder, under the path of their file (or "file <number>" for a file that was deleted before the backup) and with the time of each version in its name. The Team folder keeps them by a number per file. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
 	team: t('ng_backup', 'Team folder: written through the files of a member who can change files in it (you, if you are one), so versions and the trash work as for user files.'),
 })[selectedKind.value] ?? '')
 const crumbs = computed(() => {

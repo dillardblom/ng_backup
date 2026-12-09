@@ -98,7 +98,7 @@ final class RestoreService {
 		if ($kind === null || $paths === []) {
 			throw new \InvalidArgumentException(count($paths) > 1
 				? 'Select files and folders in one folder, of one user, Team folder, trash or version history'
-				: 'Expected a path like data/<user>/files/..., data/<user>/files_trashbin/files/..., data/<user>/files_versions/... or the files of a Team folder (data/__groupfolders/<id>/...)');
+				: 'Expected a path like data/<user>/files/..., data/<user>/files_trashbin/files/..., data/<user>/files_versions/..., or the files, trash or versions of a Team folder (data/__groupfolders/<id>/...)');
 		}
 		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $paths, $kind, $mode, $progress, &$skipped, $by) {
 			$last = time();
@@ -414,6 +414,8 @@ final class RestoreService {
 			[$userFolder, $writer] = $this->teamFolders->writableFolder($id, $by);
 			$label = 'Team folder ' . $userFolder->getName() . ' (written as ' . $writer . ')';
 			$userPrefix = $root . '/';
+			// How the file cache names its files: on a storage of its own, or in the root storage
+			$cachePrefix = ($this->teamFolders->find($id)['separate'] ?? false) ? 'files/' : '__groupfolders/' . $id . '/';
 		} else {
 			preg_match('#^data/([^/]+)/#', $paths[0], $m);
 			$uid = $m[1];
@@ -437,7 +439,7 @@ final class RestoreService {
 				$found[substr($e['p'], strlen($root) + 1)] = $e;
 			}
 		}
-		$found = $this->historyNames($repo, $snapshotId, $kind, $found);
+		$found = $this->historyNames($repo, $snapshotId, $kind, $found, $cachePrefix ?? '', $progress);
 		/** @var array<array-key, int> $emptyDirs folders without anything in them, with their times (the trash only) */
 		$emptyDirs = [];
 		foreach ($trash ? $repo->emptyDirs($snapshotId) : [] as [$dir, $mtime]) {
@@ -489,32 +491,46 @@ final class RestoreService {
 	/**
 	 * The names that deleted files and older versions get in the new folder, see restoreHistory().
 	 * A Team folder keeps its versions per file id ("<id>/<time>"): the path comes from the file
-	 * cache in the restore point's database dump, or else the id stays.
+	 * cache in the restore point's database dump, or else the id stays ("file <id>"): a file deleted
+	 * before the backup, or a restore point without a dump.
 	 *
 	 * @param array<array-key, array{p:string, s:int, m:int, b:list<string>}> $found by path below the trash or version folder
+	 * @param string $cachePrefix see EncryptedFiles::teamPaths()
 	 * @return array<array-key, array{p:string, s:int, m:int, b:list<string>}>
 	 */
-	private function historyNames(Repository $repo, string $snapshotId, string $kind, array $found): array {
+	private function historyNames(Repository $repo, string $snapshotId, string $kind, array $found, string $cachePrefix, ?callable $progress): array {
 		$paths = [];
 		if ($kind === 'team-versions' && $found !== []) {
 			$ids = [];
 			foreach (array_keys($found) as $rel) {
-				$ids[(int)explode('/', (string)$rel, 2)[0]] = true;
+				if (preg_match('#^(\d+)/#', (string)$rel, $m)) {
+					$ids[(int)$m[1]] = true;
+				}
 			}
 			try {
-				$paths = EncryptedFiles::teamPaths($repo, $snapshotId, array_keys($ids));
-			} catch (\RuntimeException) {
-				// no usable dump: the ids stay
+				$paths = EncryptedFiles::teamPaths($repo, $snapshotId, array_keys($ids), $cachePrefix,
+					$progress === null ? null : static function () use ($progress, $found): void {
+						$progress(0, count($found), '');
+					}); // keeps the lease alive
+			} catch (\Throwable $e) {
+				// Before anything is written: a damaged dump is said, not hidden behind "file <id>" names.
+				throw new \RuntimeException('The names of the older versions could not be read from the database in the restore point: ' . $e->getMessage(), 0, $e);
 			}
 		}
 		$named = [];
 		foreach ($found as $rel => $entry) {
 			$rel = (string)$rel;
-			$named[match ($kind) {
+			$id = preg_match('#^(\d+)/(\d+)$#', $rel, $m) ? $m[1] : null;
+			$name = match ($kind) {
 				'trash', 'team-trash' => self::deletedName($rel),
-				'team-versions' => self::versionName(preg_match('#^(\d+)/(\d+)$#', $rel, $m) ? ($paths[(int)$m[1]] ?? 'file ' . $m[1]) . '.v' . $m[2] : $rel),
+				'team-versions' => self::versionName($id !== null ? ($paths[(int)$id] ?? 'file ' . $id) . '.v' . $m[2] : $rel),
 				default => self::versionName($rel),
-			}] = $entry;
+			};
+			if ($id !== null && isset($named[$name])) {
+				// a file called "file <id>", or a path that two ids had: in a folder per id instead of one lost
+				$name = 'file ' . $id . '/' . $name;
+			}
+			$named[$name] = $entry;
 		}
 		return $named;
 	}

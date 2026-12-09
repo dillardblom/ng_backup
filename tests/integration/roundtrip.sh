@@ -142,6 +142,12 @@ occ backup:restore ci "$SNAP" "$GT" >/dev/null || fail "restore of the Team fold
 occ backup:restore ci "$SNAP" "$GV" >/dev/null || fail "restore of the Team folder's older versions"
 [ "$($X sh -c "find '$DATA/__groupfolders/$GF' -path '*/Restored * (versions)/Hist/tv (version *).txt' -exec cat {} +")" = "team version one" ] || fail "the Team folder's older version is not back as 'Hist/tv (version <date>).txt': $($X find "$DATA/__groupfolders/$GF" -path '*Restored*')"
 [ "$(dav GET 'Team NGB/Hist/tv.txt')" = "team version two" ] || fail "restoring the Team folder's versions changed the current file"
+# The versions are kept per file id: that of Hist/tv.txt
+GVID=$($X curl -sf -u "$U:Roundtrip-pw-2026" -X PROPFIND -H 'Depth: 0' --data '<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>' \
+	"http://localhost/remote.php/dav/files/$U/Team%20NGB/Hist/tv.txt" | sed -n 's#.*<oc:fileid>\([0-9]*\)</oc:fileid>.*#\1#p')
+GVONE=$(occ backup:browse ci "$SNAP" "$GV/$GVID" | awk -F'|' 'NR>3 && $2 ~ /[0-9]/ {gsub(/ /,"",$2); print $2; exit}')
+occ backup:restore ci "$SNAP" "$GV/$GVID/$GVONE" >/dev/null || fail "restore of one older version of the Team folder"
+[ "$($X sh -c "find '$DATA/__groupfolders/$GF' -path '*/Restored * (versions)*/Hist/tv (version *).txt' | wc -l")" = 2 ] || fail "one older version ($GV/$GVID/$GVONE) is not back under the path of its file: $($X find "$DATA/__groupfolders/$GF" -path '*Restored * (versions)*' -type f)"
 ok "Team folder: deleted files and older versions into a new folder in it"
 $X sh -c "ls $DATA/appdata_*/ng_backup/browse/*.gz" >/dev/null || fail "browsing did not keep its folder listings"
 ok "browsing keeps its folder listings"

@@ -596,7 +596,7 @@ in README "Known limitations":
   8a. Prullenbak en versies van een Team-map zelf terugzetten (`__groupfolders/<id>/trash|versions`,
      vervolg op punt 11d; besluit 2026-12-04: naar 1.3.0).
      **Gebouwd 2026-12-09:** zoals bij een gebruiker, naar een nieuwe map in de Team-map, alleen met
-     new-folder. Op schijf: met aparte opslag (standaard sinds groupfolders 20) `__groupfolders/<id>/trash`
+     new-folder. Op schijf: met aparte opslag (standaard sinds groupfolders 20.1) `__groupfolders/<id>/trash`
      en `/versions`, anders `__groupfolders/trash/<id>` en `versions/<id>`. Versies staan per bestands-id
      (`<id>/<tijd>`); het pad komt uit de filecache in de databasedump van het herstelpunt, en anders
      blijft "file <id>". Bij het bladeren zie je nog die nummers, niet de bestandsnamen.
