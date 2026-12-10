@@ -44,7 +44,7 @@ Read "Known limitations" in the README before you rely on it, and test a restore
 welcome in the [issues](https://github.com/dillardblom/ng_backup/issues).
 
 Developed and sponsored by [Ensembia](https://www.ensembia.com). NG Backup stays free and open
-source; support is optional: see the [support plans and prices](https://www.ensembia.com/en/ng-backup/),
+source, with no paid-only features; support is optional: see the [support plans and prices](https://www.ensembia.com/en/ng-backup/),
 also for paid help with restoring a backup after a crash.]]></description>
     <version>1.2.1</version>
     <licence>agpl</licence>

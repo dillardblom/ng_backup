@@ -16,7 +16,8 @@ If you like NG Backup, don't forget to give the app a star in the
 [app store](https://apps.nextcloud.com/apps/ng_backup) and this repository a star on GitHub!
 
 License: AGPL-3.0-or-later. Developed and sponsored by [Ensembia](https://www.ensembia.com).
-NG Backup stays free and open source; support is optional. Ensembia offers support contracts and
+NG Backup stays free and open source, with no paid-only features: everyone has the same app. Support is
+optional. Ensembia offers support contracts and
 paid help without a contract, for example to restore a backup after a crash:
 [support plans and prices](https://www.ensembia.com/en/ng-backup/).
 

@@ -4,7 +4,7 @@
 -->
 <template>
 	<NcSettingsSection :name="t('ng_backup', 'Support')"
-		:description="t('ng_backup', 'NG Backup is and stays free and open source (AGPL), for everyone. Support is optional.')">
+		:description="t('ng_backup', 'NG Backup is and stays free and open source (AGPL), for everyone. There are no paid-only features: without a contract you have, and keep, exactly the same app. Support is optional.')">
 		<div class="ngb-support">
 			<section>
 				<h3>{{ t('ng_backup', 'Support contract') }}</h3>
