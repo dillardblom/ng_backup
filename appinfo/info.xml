@@ -43,8 +43,9 @@ NG Backup needs Nextcloud's background jobs on system cron (a real cron line, no
 Read "Known limitations" in the README before you rely on it, and test a restore. Feedback is very
 welcome in the [issues](https://github.com/dillardblom/ng_backup/issues).
 
-Developed and sponsored by [Ensembia](https://www.ensembia.com). We can offer (paid) assistance if
-you need help with restoring a backup after a crash.]]></description>
+Developed and sponsored by [Ensembia](https://www.ensembia.com). NG Backup stays free and open
+source; support is optional: see the [support plans and prices](https://www.ensembia.com/en/ng-backup/),
+also for paid help with restoring a backup after a crash.]]></description>
     <version>1.2.1</version>
     <licence>agpl</licence>
     <author mail="dillard.blom@ensembia.com">Dillard Blom</author>

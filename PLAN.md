@@ -796,6 +796,12 @@ in README "Known limitations":
      is en te koop via Nextcloud (enterprise support) of rechtstreeks bij Ensembia, en een link naar
      de NG Backup-supportpagina op de website. Overwegen (2026-12-01): daarbij ook een link naar de
      repository en de vraag om een ster in de app store.
+     **Gebouwd 2026-12-10:** tab **Support** op de beheerpagina (`Support.vue`): uitleg, knop naar
+     `https://www.ensembia.com/<nl|en>/ng-backup/` (Nederlands bij een Nederlandstalige Nextcloud),
+     de issues op GitHub, een ster op GitHub en een beoordeling in de App Store. De pagina op
+     ensembia.com (NL/EN, prijzen uit "Enterprise support for NG Backup - v2") staat klaar in de
+     websitebron; **vóór de release van 1.3.0 online zetten**, anders wijst de knop naar een lege pagina.
+     Plek in het menu van de site nog open.
   13. **Volledige restore: geen andere schrijvers tijdens de database-restore** (besluit 2026-11-28).
      Aanleiding: in CI (`full-restore-roundtrip.sh 35-apache sqlite to-pgsql`) faalde de restore
      af en toe met `duplicate key ... oc_activity_pkey`: een ander proces schreef een activiteit

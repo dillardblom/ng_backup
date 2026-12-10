@@ -16,8 +16,9 @@ If you like NG Backup, don't forget to give the app a star in the
 [app store](https://apps.nextcloud.com/apps/ng_backup) and this repository a star on GitHub!
 
 License: AGPL-3.0-or-later. Developed and sponsored by [Ensembia](https://www.ensembia.com).
-Need help restoring a backup after a crash? Ensembia offers paid restore assistance:
-[www.ensembia.com](https://www.ensembia.com).
+NG Backup stays free and open source; support is optional. Ensembia offers support contracts and
+paid help without a contract, for example to restore a backup after a crash:
+[support plans and prices](https://www.ensembia.com/en/ng-backup/).
 
 ## How it works
 
@@ -319,8 +320,9 @@ a 👍 on its issue helps decide what comes first.
   backup per location, its size and whether it succeeded, and one overall status. Built, not released
   yet.
 - Faster SMB locations: larger blocks, and reading ahead during a restore.
-- A support button in the app: NG Backup stays open source and free to use; support is optional,
-  through Nextcloud enterprise support or directly from Ensembia.
+- A **Support** tab in the app: NG Backup stays open source and free to use; support is optional,
+  through Nextcloud enterprise support or directly from Ensembia, with a link to the support plans.
+  Built, not released yet.
 - A full restore onto the existing installation, without first installing a fresh Nextcloud, in a
   restore mode of its own instead of maintenance mode, so that it can also run from the web
   interface (for hosted Nextcloud without shell access).

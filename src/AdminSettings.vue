@@ -26,6 +26,7 @@
 				<NcButton v-if="status.key.everConfirmed && status.targets.length" :variant="tab === 'bin' ? 'primary' : 'secondary'" @click="tab = 'bin'">{{ t('ng_backup', 'Bin') }}</NcButton>
 				<NcButton :variant="tab === 'settings' ? 'primary' : 'secondary'" @click="tab = 'settings'">{{ t('ng_backup', 'Settings') }}</NcButton>
 				<NcButton :variant="tab === 'docs' ? 'primary' : 'secondary'" @click="tab = 'docs'">{{ t('ng_backup', 'Docs') }}</NcButton>
+				<NcButton :variant="tab === 'support' ? 'primary' : 'secondary'" @click="tab = 'support'">{{ t('ng_backup', 'Support') }}</NcButton>
 			</div>
 
 			<NcSettingsSection v-if="tab === 'docs'" :name="t('ng_backup', 'Documentation')">
@@ -36,6 +37,7 @@
 					</li>
 				</ul>
 			</NcSettingsSection>
+			<Support v-else-if="tab === 'support'" />
 			<Bin v-else-if="tab === 'bin' && status.key.everConfirmed && status.targets.length" :status="status" @changed="refresh" />
 			<template v-else-if="tab === 'settings'">
 				<KeySetup :status="status" @changed="refresh" />
@@ -68,6 +70,7 @@ import KeySetup from './components/KeySetup.vue'
 import Locations from './components/Locations.vue'
 import Monitoring from './components/Monitoring.vue'
 import RestoreBrowser from './components/RestoreBrowser.vue'
+import Support from './components/Support.vue'
 
 const repoUrl = 'https://github.com/dillardblom/ng_backup'
 const docs = [

@@ -27,6 +27,8 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
 - Restore the deleted files and older versions of a Team folder, into a new folder in the Team folder,
   as for a user. Older versions get the path of their file back. The Restore page shows each file by
   its path, not by the number the Team folder keeps its versions under.
+- A **Support** tab: NG Backup stays free and open source, support is optional. It links to the
+  support plans and prices of Ensembia, to the issues on GitHub, and to the App Store for a rating.
 - A read-only status address for monitoring tools, with a key of its own, off until you create the key
   under **Settings**: one overall status (`ok` or `nok`), and per location the last successful backup,
   its size and whether the last backup succeeded.
