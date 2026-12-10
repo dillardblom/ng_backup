@@ -69,12 +69,23 @@ final class RestoreService {
 		$repo = null;
 		return $this->browseCache->children($target, $snapshotId, trim($path, '/'),
 			function () use (&$repo, $target, $snapshotId): iterable {
+				self::longRead();
 				$repo = $this->targets->repository($target);
 				return $repo->entries($snapshotId);
 			},
 			function () use (&$repo, $target, $snapshotId): iterable {
 				return ($repo ?? $this->targets->repository($target))->emptyDirs($snapshotId); // read along with the entries
 			});
+	}
+
+	/**
+	 * Reading what browse() keeps (the file list, the names in the database dump) can take minutes on
+	 * a large server, more than a web request may: it goes on, also when the browser stops waiting,
+	 * so that it is kept and the folder opens at once the next time.
+	 */
+	private static function longRead(): void {
+		@set_time_limit(0);
+		ignore_user_abort(true);
 	}
 
 	/**
@@ -109,7 +120,10 @@ final class RestoreService {
 		$prefix = ($this->teamFolders->find($id)['separate'] ?? false) ? 'files/' : '__groupfolders/' . $id . '/';
 		try {
 			$names = $this->browseCache->names($target, $snapshotId, $path . "\n" . $prefix,
-				fn (): array => EncryptedFiles::teamPaths($this->targets->repository($target), $snapshotId, $ids, $prefix));
+				function () use ($target, $snapshotId, $ids, $prefix): array {
+					self::longRead();
+					return EncryptedFiles::teamPaths($this->targets->repository($target), $snapshotId, $ids, $prefix);
+				});
 		} catch (\Throwable $e) {
 			return [$items, $e->getMessage()];
 		}
