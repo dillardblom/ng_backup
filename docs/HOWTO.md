@@ -397,18 +397,21 @@ database or part of it (section 6), one user (section 7).
 
 Everything since the restore point, for everyone: new users and their files, shares, calendar
 items and contacts, chat messages, changed passwords and settings, and changes to files. Files
-made since are kept aside (step 4 below), but not where users can see them. Users who logged in
+made since are kept aside (step 4 under "What happens"), but not where users can see them. Users who logged in
 since may have to log in again. Tell them before you start.
 
-Desktop and phone apps follow the server: they normally get the older versions, and remove files
-made since from the computers too (they are still in the folder of step 4). Files that users
-changed offline in the meantime can come back as conflict copies.
+Desktop and phone apps can react in different ways. They can fetch the older versions and remove
+files made since from the computers. They can also notice that the server went back in time, keep
+their own newer copies and upload them again, or make conflict copies; the desktop app may ask
+the user what to do. Check a few computers afterwards. The files made since are still in the
+folder of step 4 under "What happens".
 
 ### Before you start
 
 1. **Fix the cause first.** After a failed upgrade, put back the Nextcloud version the restore
    point was made with if the major version changed (Nextcloud 34 to 35, for example): the restore
-   needs the same major version. After ransomware: find out how it got in, close that, and make
+   needs the same major version, and the same table prefix. It checks this, and the tables, before
+   it changes anything. After ransomware: find out how it got in, close that, and make
    sure it is no longer active, on the server and on users' computers that sync. A computer that
    still has it uploads encrypted files again after the restore.
 2. **Pick the restore point**: the last one before the problem.
@@ -440,7 +443,8 @@ changed offline in the meantime can come back as conflict copies.
 occ backup:restore:full offsite <snapshot> --in-place
 ```
 
-After ransomware, or any change you do not trust, add `--compare-content` (see step 5 below).
+After ransomware, or any change you do not trust, add `--compare-content` (see step 5 under
+"What happens").
 
 The command asks for confirmation. In a script, add `--no-interaction`.
 
@@ -464,16 +468,19 @@ Next: occ maintenance:repair (and occ upgrade first if occ status says Nextcloud
 
 ### What happens
 
-1. **Safety backup**, unless left out. A backup that is already running is finished first. If
-   the safety backup cannot read some files, the restore does not start: fix their permissions,
-   or restore without it.
+1. **Safety backup**, unless left out. A backup that is already running is finished first.
+   Nextcloud is still in normal use while it runs: that is why users must stop first (step 3 under
+   "Before you start"). If the safety backup cannot read some files, the restore does not start:
+   fix their permissions, or restore without it.
 2. **Maintenance mode** for the rest of the restore.
 3. **Database** back to the restore point.
 4. **Files and folders made since the restore point** are moved, not deleted, to
    `ngb-moved-<date>-<time>-<snapshot>` in the data directory. What a backup leaves out stays,
-   also inside a new folder, and so does what the backup could not read or could not name
-   (listed in its report). With a restore point made before 1.1.0, only new files are moved, not
-   new folders.
+   also inside a new folder, and so do files with names a backup cannot store. What the backup
+   could not read stays too, as far as the restore point lists it by name: at most 50. When it
+   could not read more, the command says so, and the others may be among the moved files. With a
+   restore point made before 1.1.0, new folders stay (empty) and only the new files in them are
+   moved.
 5. **Files**: a file with the same size and modification time as in the restore point stays and
    is not downloaded again; the others come from the location. After a failed upgrade that is a
    few minutes, not hours. With `--compare-content`, those files are also read and compared with
@@ -484,8 +491,8 @@ Next: occ maintenance:repair (and occ upgrade first if occ status says Nextcloud
 7. **Maintenance mode off**.
 
 Not changed: what a backup leaves out (previews, logs, caches, temporary uploads), NG Backup's own
-settings and backup locations, and everything outside the data directory and `config.php`, such
-as the Nextcloud program files and apps.
+settings, backup locations and folders (`ngb-moved-...`, `ngb-salvage-...`), and everything
+outside the data directory and `config.php`, such as the Nextcloud program files and apps.
 
 ### Afterwards
 
@@ -495,12 +502,18 @@ as the Nextcloud program files and apps.
 3. Look in the `ngb-moved-...` folder. To give a user back a file from it, move it into that
    user's files and let Nextcloud see it:
    ```
-   mv /var/www/html/data/ngb-moved-.../alice/files/Report.docx /var/www/html/data/alice/files/
-   chown www-data:www-data /var/www/html/data/alice/files/Report.docx
+   mkdir -p /var/www/html/data/alice/files/Projects
+   mv -n /var/www/html/data/ngb-moved-.../alice/files/Projects/Report.docx /var/www/html/data/alice/files/Projects/
+   chown -R www-data:www-data /var/www/html/data/alice/files/Projects
    occ files:scan alice
    ```
-   (Use your own data directory and web server user.) When nothing in it is needed any more,
-   remove the folder.
+   Use your own data directory and web server user. `mkdir -p` is for a folder that was new
+   and was moved as a whole; `mv -n` does not overwrite a file the restore put back. Is the file
+   still in the `ngb-moved-...` folder after it? Then a file of that name is already there: move
+   it under another name. Files of a
+   user made since the restore point cannot go back this way: that user no longer exists. Create
+   the user again first, or give the files to someone else. The folder is in later backups
+   too, so remove it when nothing in it is needed any more.
 4. When you are sure you will not go back, unpin the safety backup, so that the retention policy
    can remove it in time:
    ```
@@ -515,8 +528,10 @@ Run the command that the restore printed, with the safety backup:
 occ backup:restore:full offsite <safety backup> --in-place --no-safety-backup --compare-content
 ```
 
-That puts back the state from just before the restore, in the same way. Files made after the
-safety backup are moved aside again, to a new `ngb-moved-...` folder.
+That puts back the state of the safety backup, in the same way: changes made while it ran may
+not be in it. Files made after it are moved aside again, to a new `ngb-moved-...` folder.
+The undo makes no new safety backup, so after it the way back to the first restore is the restore
+point you restored then.
 
 ### If it stops
 
@@ -525,11 +540,13 @@ process keeps the database busy), it says "Nothing was changed" and maintenance 
 again. A safety backup that was already made stays pinned; the command says how to unpin it.
 
 If it stops halfway, maintenance mode stays on, so that nobody uses a half-restored installation.
-The command prints the command to run it again, in one line. That rerun does not make a new safety
-backup: the one from the first run is still there.
+The command prints the line to run it again. It starts with `occ maintenance:mode --off &&`, because
+`occ` refuses app commands in maintenance mode: copy it as one line, so the installation is open
+only for a moment. That rerun does not make a new safety backup: the one from the first run is
+still there.
 
-Without `--in-place`, `backup:restore:full` refuses on an installation that is in use: it is
-meant for a fresh one (section 8).
+Without `--in-place`, `backup:restore:full` refuses on an installation that has more than one
+user: it is meant for a fresh one (section 8).
 
 ## 10. Retention
 
