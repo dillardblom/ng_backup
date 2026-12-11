@@ -599,6 +599,18 @@ in README "Known limitations":
   7. Support-knop in de app (punt 12).
   8. Volledige restore op de draaiende installatie, in een eigen restore-modus (zie onder "Doorgeschoven
      naar v1.3.0").
+     **Besluit 2026-12-11:** in 1.3.0 alleen via occ (`backup:restore:full --in-place`), de webinterface
+     later (restore-modus); vangnet-back-up standaard aan (`--no-safety-backup`).
+     **Gebouwd 2026-12-11:** eerst een back-up van de huidige toestand, vastgepind, met het commando om
+     terug te gaan; dan in onderhoudsmodus: nieuwe bestanden/mappen bepalen (StrayFiles: de gegevensmap
+     naast het herstelpunt aflopen in de volgorde van TreeWalker, zonder lijst in het geheugen) en
+     controleren dat ze op hetzelfde bestandssysteem staan, database terug, nieuwe bestanden naar
+     `ngb-moved-<datum>-<tijd>-<snapshot>`, bestanden terug (gelijk op grootte en tijd blijft staan),
+     config terug. `--compare-content`: ook de inhoud vergelijken (blokken van 4 MiB met de sleutel
+     gehasht, zoals een back-up), tegen ransomware die grootte en tijd laat staan. Weigering vóór een
+     wijziging (NothingChangedException) zet onderhoudsmodus weer uit; geen salvage-map in place.
+     Getest: unit (InPlaceRestoreTest) en `tests/integration/inplace-restore.sh` op SQLite, PostgreSQL en
+     MariaDB (wijzigen, terugzetten, `--compare-content`, ongedaan maken met het vangnet), ook in CI.
   8a. Prullenbak en versies van een Team-map zelf terugzetten (`__groupfolders/<id>/trash|versions`,
      vervolg op punt 11d; besluit 2026-12-04: naar 1.3.0).
      **Gebouwd 2026-12-09:** zoals bij een gebruiker, naar een nieuwe map in de Team-map, alleen met

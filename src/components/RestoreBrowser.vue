@@ -76,6 +76,12 @@
 				<NcCheckboxRadioSwitch v-for="m in availableModes" :key="m.id" v-model="mode" :value="m.id" type="radio" name="ngb-mode">{{ m.label }}</NcCheckboxRadioSwitch>
 				<NcButton variant="primary" :disabled="busy || selection.length > maxItems" @click="restore">{{ t('ng_backup', 'Restore') }}</NcButton>
 			</div>
+			<details class="ngb-whole">
+				<summary>{{ t('ng_backup', 'The whole server back to this restore point') }}</summary>
+				<p>{{ t('ng_backup', 'After a failed upgrade, ransomware or a large mistake, the whole installation can go back to this restore point: database, files of all users and config.php. That runs with occ on the server, in maintenance mode. First a backup of the installation as it is now is made and pinned, so the restore can be undone. Files made since are moved aside, not deleted.') }}</p>
+				<pre class="ngb-command">{{ wholeCommand }}</pre>
+				<p class="ngb-muted">{{ t('ng_backup', 'After ransomware, add --compare-content. See the Docs tab, section 9.') }}</p>
+			</details>
 		</template>
 		<NcNoteCard v-if="message" type="success">{{ message }}</NcNoteCard>
 		<NcNoteCard v-if="error" type="error">{{ error }}</NcNoteCard>
@@ -160,6 +166,13 @@ function selectFolder() {
 	wholeFolder.value = true
 }
 const availableModes = computed(() => isHistory(selectedKind.value) ? modes.slice(0, 1) : modes)
+// occ for an in-place restore of the whole server to the chosen restore point
+const wholeCommand = computed(() => {
+	const name = target.value?.name ?? ''
+	const quoted = /^[A-Za-z0-9._-]+$/.test(name) ? name : "'" + name.replace(/'/g, "'\\''") + "'"
+	return 'occ backup:restore:full ' + quoted + ' ' + (snapshot.value?.id ?? '') + ' --in-place'
+})
+
 const kindNote = computed(() => ({
 	trash: t('ng_backup', 'Deleted files: they go into a new folder "Restored {date} (deleted files)" in the user\'s files, with the time they were deleted in their names. The trash itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
 	versions: t('ng_backup', 'Older versions: they go into a new folder "Restored {date} (versions)" in the user\'s files, with the time of each version in its name. The version history itself is not changed.', { date: 'YYYY-MM-DD HH.MM' }),
@@ -276,6 +289,9 @@ async function restore() {
 .ngb-entries .ngb-tick { width: 44px; padding: 0; }
 .ngb-file { padding-inline-start: 12px; overflow-wrap: anywhere; }
 .ngb-muted { color: var(--color-text-maxcontrast); }
+.ngb-whole { margin-top: 1.5em; }
+.ngb-whole summary { cursor: pointer; font-weight: bold; }
+.ngb-command { white-space: pre-wrap; word-break: break-all; padding: 0.5em 0.75em; background: var(--color-background-dark); border-radius: var(--border-radius); }
 .ngb-err { color: var(--color-error-text); }
 .ngb-restore { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-width: 700px; }
 </style>

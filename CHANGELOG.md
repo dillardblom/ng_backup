@@ -31,6 +31,15 @@ shown under 1.0.0. The git tag of a release candidate goes after the date.
   features for paying customers; updates, new features and fixes are for everyone. Support contracts
   are optional; the tab explains them briefly and links to the support plans and prices of Ensembia,
   to the issues on GitHub, and to the App Store for a rating.
+- Put the running server back to a restore point: `occ backup:restore:full --in-place`, for example
+  after a failed upgrade, ransomware or a large mistake. First a backup of the installation as it is
+  now, pinned, so the restore can be undone (`--no-safety-backup` leaves it out). Files that are
+  already as in the restore point stay and are not downloaded again; files and folders made since
+  are moved to `ngb-moved-<date>-<time>-<snapshot>` in the data directory, not deleted (files
+  changed since are overwritten; their newer content is in the safety backup).
+  `--compare-content` also compares the content of files that look unchanged, for a file that was
+  changed but kept its size and time. Without `--in-place`, the refusal on an installation in use
+  now points at it.
 - A read-only status address for monitoring tools, with a key of its own, off until you create the key
   under **Settings**: one overall status (`ok` or `nok`), and per location the last successful backup,
   its size and whether the last backup succeeded.

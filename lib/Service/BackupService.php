@@ -547,8 +547,13 @@ final class BackupService {
 		}
 	}
 
-	/** @return list<string> */
-	private function excludes(string $dataDir): array {
+	/**
+	 * What a backup leaves out, as logical paths and patterns ("data/...", see TreeWalker); an
+	 * in-place full restore leaves the same alone.
+	 *
+	 * @return list<string>
+	 */
+	public function excludes(string $dataDir): array {
 		$instanceId = $this->config->getSystemValueString('instanceid');
 		$exclude = [
 			"data/appdata_$instanceId/preview",

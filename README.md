@@ -195,6 +195,10 @@ server's host keys.
 - **Whole server** (disaster recovery onto a fresh installation): `occ backup:restore:full`, see
   [docs/DISASTER-RECOVERY.md](docs/DISASTER-RECOVERY.md). It runs in maintenance mode, so that
   nobody and no background job writes into the instance while it is being replaced.
+- **The running server back to a restore point** (after a failed upgrade, ransomware or a large
+  mistake): `occ backup:restore:full --in-place`. First a pinned safety backup, so it can be undone;
+  files that are already right are not downloaded again; files made since are moved aside, not
+  deleted (changed files are overwritten: their newer content is in the safety backup). See the how-to (from 1.3.0, not released yet).
 - **Only the database**, or some rows of some tables (for example after an update that failed):
   `occ backup:restore:db`, to CSV files or back into the running instance. See the how-to.
 - **One user** (account, settings, files, calendars, contacts via user_migration): `occ backup:user:backup` and
@@ -202,8 +206,8 @@ server's host keys.
 
 **Without shell access** (a hosted Nextcloud where you cannot run `occ`): files and folders can be
 restored in the web interface. Restoring a whole user or the whole server needs `occ`, so on such
-hosting it is something your provider (or whoever has shell access) runs. A restore mode that
-works without maintenance mode, and so from the web interface, is on the roadmap.
+hosting it is something your provider (or whoever has shell access) runs. Restoring the whole server
+from the web interface is on the roadmap.
 
 ## Tested disaster recoveries
 
@@ -324,15 +328,17 @@ a 👍 on its issue helps decide what comes first.
 - A read-only status address for monitoring tools, with a key of its own, off by default: the last
   backup per location, its size and whether it succeeded, and one overall status. Built, not released
   yet.
-- Faster SMB locations: larger blocks, and reading ahead during a restore.
-- A **Support** tab in the app: NG Backup stays open source and free to use; support is optional,
-  through Nextcloud enterprise support or directly from Ensembia, with a link to the support plans.
+- Faster backups to SMB locations over a long line: 8 MiB writes and fewer round trips per file.
   Built, not released yet.
-- A full restore onto the existing installation, without first installing a fresh Nextcloud, in a
-  restore mode of its own instead of maintenance mode, so that it can also run from the web
-  interface (for hosted Nextcloud without shell access).
+- A **Support** tab in the app: NG Backup stays open source and free to use, the same for everyone;
+  support is optional, through Nextcloud enterprise support or directly from Ensembia, with a link
+  to the support plans. Built, not released yet.
+- The running server back to a restore point, without first installing a fresh Nextcloud
+  (`occ backup:restore:full --in-place`), with a safety backup to undo it. Built, not released yet.
 
 **Later**
+- The running server back to a restore point from the web interface, in a restore mode of its own
+  instead of maintenance mode (for hosted Nextcloud without shell access).
 - Users restoring their own files from the Files app, if the administrator turns it on (off by
   default). Users can only read the backups, never change or remove them.
 - Folders mounted through the External storage app (SFTP, SMB, WebDAV, S3, local or NFS), optional
@@ -405,7 +411,7 @@ On the backlog; know them before you rely on NG Backup:
 | `backup:pin`, `backup:note` | keep a restore point, a note you can change later |
 | `backup:pause-jobs` | whether heavy background jobs of other apps pause during a backup |
 | `backup:verify` | checksum audit of a restore point (`--deep` downloads and decrypts everything) |
-| `backup:restore:full` | whole-server restore onto a fresh installation (after `backup:key:import`) |
+| `backup:restore:full` | whole-server restore onto a fresh installation (after `backup:key:import`), or with `--in-place` this running installation back to a restore point |
 | `backup:restore:db` | only the database: list its tables, write them to CSV, or put rows of some tables back |
 | `backup:key:import` | import a recovery kit on a fresh installation |
 | `backup:user:backup`, `backup:user:list`, `backup:user:restore` | one user via user_migration (asks before installing it); list the exports |

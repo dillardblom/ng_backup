@@ -186,7 +186,8 @@ full restore would undo far too much:
 - looking up how something was at an earlier moment (an old setting, an old share), without
   changing anything.
 
-Not for: files (section 5), a whole user (section 7), or a server that is lost (section 8).
+Not for: files (section 5), a whole user (section 7), a server that is lost (section 8), or the
+whole running server back to a restore point (section 9).
 
 ### How it works
 
@@ -383,7 +384,57 @@ Stuck? [Ensembia](https://www.ensembia.com), the developer of NG Backup, offers 
 restoring a backup after a crash. You keep your passphrase to yourself: it is never needed by
 anyone helping you.
 
-## 9. Retention
+## 9. Put the running server back to a restore point
+
+After a failed upgrade, ransomware, or a large mistake, the whole installation can go back to a
+restore point on the server itself: database, files of all users and `config.php`.
+
+```
+occ backup:list offsite                                     # pick the restore point
+occ backup:restore:full offsite <snapshot> --in-place
+```
+
+What happens, in this order:
+
+1. **Safety backup.** First a backup of the installation as it is now, pinned so that a cleanup
+   keeps it. The command prints how to undo the restore with it
+   (`occ backup:restore:full offsite <safety snapshot> --in-place --no-safety-backup --compare-content`)
+   and how to unpin it later. A backup that is already running is finished first. Users are still
+   working while it runs: what they change then may be in neither restore point, so ask them to
+   stop first. If it cannot read some files, the restore does not start (fix their permissions).
+   `--no-safety-backup` leaves it out; files changed since the restore point are then overwritten
+   without a copy, and the restore cannot be undone.
+2. **Maintenance mode** for the rest of the restore.
+3. **Database** back to the restore point.
+4. **Files and folders made since the restore point** are moved, not deleted, to
+   `ngb-moved-<date>-<time>-<snapshot>` in the data directory. Users do not see that folder; look
+   in it and put back what is needed, or remove it. What the backup could not read or could not
+   name (listed in its report) stays where it is, and so does what a backup leaves out, also inside
+   a new folder. With a restore point made before 1.1.0, only new files are moved, not new folders.
+5. **Files**: a file that is already as in the restore point (same size and modification time)
+   stays and is not downloaded again; the others come from the location. After a failed upgrade
+   that is a few minutes, not hours.
+6. **config.php**: the settings of the restore point are put back, except the database connection
+   and the data directory; settings added since stay.
+7. Maintenance mode off.
+
+After ransomware, or any change you do not trust, add `--compare-content`: files that look
+unchanged are then read and compared with the restore point too, so a file that was changed but
+kept its size and time is restored as well. It reads every file once, which takes longer.
+
+Not changed: what a backup leaves out (previews, logs, caches, temporary uploads), NG Backup's own
+settings and backup locations, and anything outside the data directory and `config.php` (the
+Nextcloud program files and apps). Same major version as the restore point required, as for
+disaster recovery: after a failed **major** upgrade, first put the old Nextcloud version back.
+
+If it stops halfway, maintenance mode stays on and the command prints how to run it again. If
+`occ status` afterwards says Nextcloud needs an upgrade (the restore point is from an older minor
+version), run `occ upgrade`. Then `occ maintenance:repair`.
+
+Without `--in-place`, `backup:restore:full` refuses on an installation that is in use: it is
+meant for a fresh one (section 8).
+
+## 10. Retention
 
 ```
 occ backup:retention --last=3 --daily=7 --weekly=4 --monthly=12
@@ -402,7 +453,7 @@ Snapshots are kept according to the policy, and their data is deleted only after
 (set with `backup:key:init --delete-delay-days`). `occ backup:prune offsite --dry-run` shows what would be
 removed without changing anything.
 
-## 10. Checklist before you rely on it
+## 11. Checklist before you rely on it
 
 - [ ] Key created, passphrase stored off-server, recovery kit stored off-server
 - [ ] Location added; `backup:status` shows it reachable

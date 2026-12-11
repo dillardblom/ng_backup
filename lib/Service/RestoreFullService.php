@@ -19,9 +19,10 @@ use OCP\Lock\LockedException;
  * Disaster recovery on a fresh Nextcloud installation (same major version): replace the
  * database, restore the data directory and merge the backed-up config.php, see PLAN.md 3.7.
  *
- * Deliberately NOT handled yet (phase 3): restoring in place over a live, already-used
- * installation. The admin is expected to run this once, right after occ maintenance:install and
- * occ backup:key:import/backup:target:add, before anyone else touches the instance.
+ * In place ($inPlace) it puts a running installation back as the snapshot had it: files that
+ * are already right stay (by size and time, with $compareContent by content too), what was made
+ * since goes aside (StrayFiles), and the database and config.php are replaced as on a fresh one.
+ * The safety backup before it is the caller's (RestoreFull).
  */
 final class RestoreFullService {
 	/**
@@ -46,6 +47,7 @@ final class RestoreFullService {
 		private IDBConnection $db,
 		private IAppManager $appManager,
 		private KeyService $keys,
+		private BackupService $backups,
 	) {
 	}
 
@@ -114,9 +116,13 @@ final class RestoreFullService {
 	 *   matters most, and putting Nextcloud back together from there is work by hand;
 	 * - a config.php that cannot be read is not merged (configError).
 	 *
-	 * @return array{dbReport:array, dataFiles:int, configKeys:int, dbConsistent:bool, missingApps:list<string>, maintenanceLeftOn:bool, skipped:array<string, string>, dbError:?string, salvageDir:?string, configError:?string}
+	 * With $inPlace, what is in the data directory but not in the snapshot is moved aside first
+	 * (moved: where to, and how much), and with $compareContent a file with the snapshot's size and
+	 * time is only left when its content is the snapshot's too.
+	 *
+	 * @return array{dbReport:array, dataFiles:int, configKeys:int, dbConsistent:bool, missingApps:list<string>, maintenanceLeftOn:bool, skipped:array<string, string>, dbError:?string, salvageDir:?string, configError:?string, moved:?array{folder:string, files:int, folders:int}}
 	 */
-	public function restoreFull(Target $target, string $snapshotId, bool $skipMissingTables = false, bool $salvage = false, ?\Closure $notice = null): array {
+	public function restoreFull(Target $target, string $snapshotId, bool $skipMissingTables = false, bool $salvage = false, ?\Closure $notice = null, bool $inPlace = false, bool $compareContent = false): array {
 		// Maintenance mode for the whole restore: background jobs (cron.php stops in maintenance
 		// mode), page visits (AJAX cron) and users must not write into tables or the data
 		// directory while they are being replaced; a row written in between would collide with a
@@ -160,8 +166,8 @@ final class RestoreFullService {
 		}
 		$appConfig->setValueInt(\OCA\NgBackup\AppInfo\Application::APP_ID, self::INTERRUPTED_KEY, time());
 		try {
-			$result = $this->restoreInMaintenance($target, $snapshotId, $skipMissingTables, $check, $salvage, $notice);
-		} catch (OtherDatabaseSessionsException $e) {
+			$result = $this->restoreInMaintenance($target, $snapshotId, $skipMissingTables, $check, $salvage, $notice, $inPlace, $compareContent);
+		} catch (NothingChangedException $e) {
 			// Stopped before anything changed: open the instance again, as after a refused check
 			if (!$interrupted) {
 				$appConfig->deleteKey(\OCA\NgBackup\AppInfo\Application::APP_ID, self::INTERRUPTED_KEY);
@@ -176,9 +182,9 @@ final class RestoreFullService {
 		return $result + ['maintenanceLeftOn' => $wasInMaintenance];
 	}
 
-	/** @return array{dbReport:array, dataFiles:int, configKeys:int, dbConsistent:bool, missingApps:list<string>, skipped:array<string, string>, dbError:?string, salvageDir:?string, configError:?string} */
-	private function restoreInMaintenance(Target $target, string $snapshotId, bool $skipMissingTables, array $check, bool $salvage, ?\Closure $notice): array {
-		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $skipMissingTables, $check, $salvage, $notice) {
+	/** @return array{dbReport:array, dataFiles:int, configKeys:int, dbConsistent:bool, missingApps:list<string>, skipped:array<string, string>, dbError:?string, salvageDir:?string, configError:?string, moved:?array{folder:string, files:int, folders:int}} */
+	private function restoreInMaintenance(Target $target, string $snapshotId, bool $skipMissingTables, array $check, bool $salvage, ?\Closure $notice, bool $inPlace, bool $compareContent): array {
+		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $skipMissingTables, $check, $salvage, $notice, $inPlace, $compareContent) {
 			$beat = LeaseService::throttled($refresh);
 			$repo = $this->targets->repository($target);
 			$meta = $repo->snapshotMeta($snapshotId);
@@ -191,14 +197,29 @@ final class RestoreFullService {
 			if ($dbError === null && isset($meta['db'])) {
 				$this->waitForOtherSessions($beat, $notice);
 			}
+			$moved = null;
+			$stray = [];
+			if ($inPlace) {
+				if ($dbError !== null) {
+					// Not the salvage of a fresh installation: this one is in use, its database stays.
+					throw new NothingChangedException('In place, the database must be restored too, and here it cannot be: ' . $dbError . "\nNothing was changed.");
+				}
+				if (!isset($meta['db'])) {
+					throw new NothingChangedException('In place, the database must be restored too, and this restore point has none. Nothing was changed.');
+				}
+				// Found and checked before the database, moved after it: a refusal (something on
+				// another file system) changes nothing, and a database that cannot be restored
+				// leaves every file where the running installation expects it.
+				$stray = $this->findStrays($repo, $meta, $snapshotId, $dataDir, $beat, $notice);
+			}
 			if ($dbError === null) {
 				try {
 					$this->restoreDatabase($repo, $meta, $manifest, $dbReport, $beat, $skipMissingTables);
 				} catch (DatabaseAlreadyRestoredException $e) {
 					throw $e;
 				} catch (\Throwable $e) {
-					if (!$salvage) {
-						throw $e;
+					if (!$salvage || $inPlace) {
+						throw $e; // in place: rolled back, the installation is as it was
 					}
 					// DbDumper::restore() rolled its transaction back: the database is the fresh one.
 					$dbError = 'the database could not be restored: ' . $e->getMessage();
@@ -211,7 +232,7 @@ final class RestoreFullService {
 				$this->restore->restoreToDirectory($target, $snapshotId, 'config', $salvageDir . '/config', stripPrefix: true, heartbeat: $beat, skipped: $skipped);
 				return ['dbReport' => ['skipped' => [], 'restored' => [], 'created' => [], 'missing' => []], 'dataFiles' => $dataFiles, 'configKeys' => 0,
 					'dbConsistent' => true, 'missingApps' => $check['missingApps'], 'skipped' => $skipped ?? [], 'dbError' => $dbError,
-					'salvageDir' => $salvageDir, 'configError' => null];
+					'salvageDir' => $salvageDir, 'configError' => null, 'moved' => $moved];
 			}
 
 			// Read (but do not yet apply) the backed-up config.php before touching the data
@@ -232,7 +253,14 @@ final class RestoreFullService {
 				$backupConfig = [];
 			}
 
-			$dataFiles = $this->restore->restoreToDirectory($target, $snapshotId, 'data', $dataDir, stripPrefix: true, heartbeat: $beat, skipped: $skipped, keepUnchanged: true);
+			if ($stray !== []) {
+				$folder = StrayFiles::FOLDER_PREFIX . date('Ymd-His') . '-' . substr($snapshotId, 0, 8);
+				if ($notice !== null) {
+					$notice(sprintf('Moving %d files and folders that are not in the restore point to %s', count($stray), $dataDir . '/' . $folder));
+				}
+				$moved = ['folder' => $dataDir . '/' . $folder] + StrayFiles::move($dataDir, $stray, $folder);
+			}
+			$dataFiles = $this->restore->restoreToDirectory($target, $snapshotId, 'data', $dataDir, stripPrefix: true, heartbeat: $beat, skipped: $skipped, keepUnchanged: true, compareContent: $compareContent);
 
 			// Last step: nothing after this may need $this->targets->repository($target) again.
 			if ($backupConfig !== []) {
@@ -243,8 +271,61 @@ final class RestoreFullService {
 
 			return ['dbReport' => $dbReport ?? ['skipped' => [], 'restored' => [], 'created' => [], 'missing' => []], 'dataFiles' => $dataFiles, 'configKeys' => count($backupConfig),
 				'dbConsistent' => (bool)($manifest['consistent'] ?? true), 'missingApps' => $check['missingApps'],
-				'skipped' => $skipped ?? [], 'dbError' => null, 'salvageDir' => null, 'configError' => $configError];
+				'skipped' => $skipped ?? [], 'dbError' => null, 'salvageDir' => null, 'configError' => $configError, 'moved' => $moved];
 		});
+	}
+
+	/**
+	 * In place: what is in the data directory but not in the snapshot (StrayFiles), leaving alone
+	 * what a backup leaves out, what it could not read, and NG Backup's own folders; checked that
+	 * it can be moved. Nothing is changed yet: any failure is a NothingChangedException.
+	 *
+	 * @param array<string, mixed> $meta the snapshot's meta record
+	 * @return list<string> relative to the data directory
+	 */
+	private function findStrays(\OCA\NgBackup\Repository\Repository $repo, array $meta, string $snapshotId, string $dataDir, callable $beat, ?\Closure $notice): array {
+		try {
+			return $this->findStraysOrFail($repo, $meta, $snapshotId, $dataDir, $beat, $notice);
+		} catch (NothingChangedException $e) {
+			throw $e;
+		} catch (\Throwable $e) {
+			$message = $e->getMessage();
+			throw new NothingChangedException((str_ends_with($message, 'Nothing was changed.') ? $message : $message . ' Nothing was changed.'), 0, $e);
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $meta
+	 * @return list<string>
+	 */
+	private function findStraysOrFail(\OCA\NgBackup\Repository\Repository $repo, array $meta, string $snapshotId, string $dataDir, callable $beat, ?\Closure $notice): array {
+		$instanceId = $this->config->getSystemValueString('instanceid');
+		$exclude = array_merge($this->backups->excludes($dataDir), [
+			'data/' . StrayFiles::FOLDER_PREFIX . '*',
+			'data/ngb-salvage-*',
+			'data/.ngb-restore-spool-*',
+			"data/appdata_$instanceId/ng_backup",
+		]);
+		$folders = array_merge(array_column($repo->folderTimes($snapshotId), 0), array_column($repo->emptyDirs($snapshotId), 0));
+		// Before 1.1.0 a snapshot did not list its folders: a folder it does not know may then
+		// have been there, empty. Only files are moved then.
+		$foldersComplete = isset($meta['folderTimes']) || isset($meta['emptyDirs']);
+		// What the backup could not read or name is not in it, but was there: left alone. Only
+		// the first 50 of each are listed in a snapshot.
+		$warnings = is_array($meta['warnings'] ?? null) ? $meta['warnings'] : [];
+		$keep = [];
+		foreach (is_array($warnings['unreadable'] ?? null) ? $warnings['unreadable'] : [] as $path) {
+			if (is_string($path)) {
+				$keep[] = $path;
+			}
+		}
+		$unreadable = (int)($meta['stats']['unreadable'] ?? 0);
+		if ($unreadable > count($keep) && $notice !== null) {
+			$notice(sprintf('The restore point could not read %d files or folders when it was made; %d of them are known by name and stay where they are. Others among them may be moved aside with the files made since.', $unreadable, count($keep)));
+		}
+		$stray = StrayFiles::find($dataDir, fn (): \Generator => $repo->entries($snapshotId), $folders, $exclude, $beat, $keep, $foldersComplete);
+		StrayFiles::checkMovable($dataDir, $stray, $beat);
+		return $stray;
 	}
 
 	/**

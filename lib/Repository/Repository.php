@@ -409,14 +409,17 @@ final class Repository {
 	 *             modification time of the snapshot, as a backup takes such a file as unchanged:
 	 *             a restore that was stopped and runs again goes on where it was, without reading
 	 *             what it already restored from the location again
+	 * @param bool $compareContent with $keepUnchanged: leave such a file only when its content is
+	 *             the snapshot's too (read here, not from the location): a file that was changed
+	 *             but kept its size and time, as ransomware can, is restored
 	 */
-	public function restore(string $snapshotId, string $target, string $prefix = '', bool $stripPrefix = false, ?callable $heartbeat = null, ?array &$skipped = null, bool $keepUnchanged = false): int {
+	public function restore(string $snapshotId, string $target, string $prefix = '', bool $stripPrefix = false, ?callable $heartbeat = null, ?array &$skipped = null, bool $keepUnchanged = false, bool $compareContent = false): int {
 		if ($prefix !== '' && !self::isSafePath(rtrim($prefix, '/'))) {
 			throw new RepositoryException('Invalid path prefix');
 		}
 		$plan = $this->readAhead($snapshotId, $prefix, $target, $stripPrefix, $keepUnchanged);
 		try {
-			return $this->restoreEntries($snapshotId, $target, $prefix, $stripPrefix, $heartbeat, $plan, $skipped, $keepUnchanged);
+			return $this->restoreEntries($snapshotId, $target, $prefix, $stripPrefix, $heartbeat, $plan, $skipped, $keepUnchanged, $compareContent);
 		} finally {
 			$plan?->close();
 			if ($plan !== null) {
@@ -487,7 +490,7 @@ final class Repository {
 	}
 
 	/** @param array<string, string>|null $skipped see restore() */
-	private function restoreEntries(string $snapshotId, string $target, string $prefix, bool $stripPrefix, ?callable $heartbeat, ?ReadAheadPlan $plan, ?array &$skipped, bool $keepUnchanged): int {
+	private function restoreEntries(string $snapshotId, string $target, string $prefix, bool $stripPrefix, ?callable $heartbeat, ?ReadAheadPlan $plan, ?array &$skipped, bool $keepUnchanged, bool $compareContent = false): int {
 		$count = 0;
 		$cleaned = [];
 		foreach ($this->streamEntries($snapshotId) as $entry) {
@@ -506,7 +509,9 @@ final class Repository {
 				self::removeStaleTemporaries($dir);
 				$cleaned[$dir] = true;
 			}
-			if ($keepUnchanged && self::inPlace($dest, $entry)) {
+			// With $compareContent the read ahead (above) planned only by size and time: a file whose
+			// content differs is then read the usual way, which the plan allows.
+			if ($keepUnchanged && self::inPlace($dest, $entry) && (!$compareContent || $this->sameContent($dest, $entry, $heartbeat))) {
 				$count++;
 				continue;
 			}
@@ -699,6 +704,34 @@ final class Repository {
 	private static function inPlace(string $dest, array $entry): bool {
 		clearstatcache(true, $dest);
 		return !is_link($dest) && is_file($dest) && filesize($dest) === $entry['s'] && filemtime($dest) === $entry['m'];
+	}
+
+	/**
+	 * Whether the file at $path holds what the snapshot entry holds: its blobs are the snapshot's,
+	 * cut and hashed the way a backup does (BlobWriter, keyed hash). Read from local disk only. A
+	 * file that cannot be read, or a snapshot cut differently, counts as different: restored.
+	 *
+	 * @param array{b: list<string>, ...} $entry
+	 */
+	private function sameContent(string $path, array $entry, ?callable $heartbeat): bool {
+		$fh = @fopen($path, 'rb');
+		if ($fh === false) {
+			return false;
+		}
+		try {
+			foreach ($entry['b'] as $id) {
+				$data = self::readFull($fh, self::BLOB_SIZE);
+				if ($data === '' || $this->keys->blobId($data) !== $id) {
+					return false;
+				}
+				if ($heartbeat !== null) {
+					$heartbeat();
+				}
+			}
+			return self::readFull($fh, 1) === '';
+		} finally {
+			fclose($fh);
+		}
 	}
 
 	/** $prefix is "" (everything) or ends with "/"; the path without that "/" is a file to restore too. */
@@ -1877,7 +1910,11 @@ final class Repository {
 	private static function readFull($fh, int $length): string {
 		$buffer = '';
 		while (strlen($buffer) < $length && !feof($fh)) {
-			$buffer .= (string)fread($fh, $length - strlen($buffer));
+			$chunk = fread($fh, $length - strlen($buffer));
+			if ($chunk === false) {
+				break; // a read error that does not set EOF would otherwise loop for ever
+			}
+			$buffer .= $chunk;
 		}
 		return $buffer;
 	}
