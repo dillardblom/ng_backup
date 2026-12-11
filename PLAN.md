@@ -590,6 +590,12 @@ in README "Known limitations":
   Gebouwd 2026-12-07.
   **1.3.0**
   6. SMB sneller (punt 7; doorgeschoven van 1.2.0, besluit 2026-12-01).
+     **Gebouwd 2026-12-11 (schrijven):** schrijven in blokken van 8 MiB rechtstreeks via de native
+     extensie, zonder grootte-stat achteraf (de server bevestigt elke byte) en met een native rename:
+     een klein bestand 12 → 6 round trips. Gemeten (Samba-container, netem 130 ms): ruwe schrijfsnelheid
+     4,0 MiB/s in 1 MiB-blokken, 15,2 in 8 MiB (groter helpt niet); back-up van 256 MiB 120 s → 66 s,
+     zonder vertraging 9 s. Restore en deep verify identiek. Meerdere uploads tegelijk kan niet: PHP
+     wacht op één libsmbclient-aanroep tegelijk (ook lezen was al 8 MiB en vooruitlezen in één verbinding).
   7. Support-knop in de app (punt 12).
   8. Volledige restore op de draaiende installatie, in een eigen restore-modus (zie onder "Doorgeschoven
      naar v1.3.0").

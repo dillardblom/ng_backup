@@ -294,7 +294,11 @@ Contributions welcome via PR — add what you ran into with your own provider.
   restore at about 28 MiB/s. Over a long line SMB waits for an answer to each request: from
   Canada to a Storage Box in Germany (130 ms) about 2.6 MiB/s for a backup and 1.6 MiB/s for a
   restore, and connecting a location with an existing backup reads its index at about one file a
-  second. SMB is meant for a local network; use SFTP or S3 for a location far away. When
+  second (measured 2026-10-21, with 1.0.0). Since then reads go 8 MiB at a time (1.0.2: a full
+  restore from that Storage Box ran at 7-13 MiB/s), index files are read in fewer round trips, and
+  since 1.3.0 a backup writes 8 MiB at a time: with a 130 ms delay a test backup of 256 MiB took 66 s
+  instead of 120 s. SMB is still meant for a local network; for a location far away, SFTP or S3 is
+  faster, as they can have several requests in flight at once. When
   `pecl install smbclient` fails (pecl.php.net was unreachable for hours on 2026-10-21), the
   extension builds from its source: `libsmbclient-php` on GitHub, `phpize && ./configure && make
   && make install`, then `docker-php-ext-enable smbclient`.

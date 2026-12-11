@@ -4,13 +4,17 @@
 -->
 <template>
 	<NcSettingsSection :name="t('ng_backup', 'Support')"
-		:description="t('ng_backup', 'NG Backup is and stays free and open source (AGPL), for everyone. There are no paid-only features: without a contract you have, and keep, exactly the same app. Support is optional.')">
+		:description="t('ng_backup', 'NG Backup is and stays free and open source (AGPL), available to everyone.')">
 		<div class="ngb-support">
 			<section>
+				<h3>{{ t('ng_backup', 'The same app for everyone') }}</h3>
+				<p>{{ t('ng_backup', 'There will be no premium features that only paying customers can use. Updates, new features and fixes are always available to everyone.') }}</p>
+			</section>
+			<section>
 				<h3>{{ t('ng_backup', 'Support contract') }}</h3>
-				<p>{{ t('ng_backup', 'For organisations that rely on their backups: a fast, personal answer when it matters, during a restore. Ensembia, the developer of NG Backup, offers support contracts with response times, help with your installation and priority for your issues. With Nextcloud Enterprise, you can also get support through Nextcloud.') }}</p>
+				<p>{{ t('ng_backup', 'Some organisations want to be sure of support from the developer: for questions, help with setting up, periodic checks and, when needed, a restore. For them, Ensembia, the developer of NG Backup, offers several support contracts. With Nextcloud Enterprise, you can also get support through Nextcloud.') }}</p>
 				<NcButton variant="primary" :href="supportUrl" target="_blank" rel="noopener noreferrer">
-					{{ t('ng_backup', 'Support plans and prices ↗') }}
+					{{ t('ng_backup', 'More information ↗') }}
 				</NcButton>
 			</section>
 			<section>
