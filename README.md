@@ -107,8 +107,10 @@ All backups of an installation are encrypted with one master key.
   a single slot is possible, but then that one passphrase is a single point of failure.
 - When a holder leaves, give their slot a new passphrase (`occ backup:key:slot:replace`), download
   the new kit and confirm it. Note: an old kit together with the old passphrase still opens the
-  same master key; to revoke it completely, start new locations with a new key. This is noted on
-  the backlog and will be addressed in a future version (key rotation).
+  same master key; to revoke it completely, start new locations with a new key. Until key
+  rotation is there (planned for 1.4.0), also change the password or keys of each location (and
+  enter them with `occ backup:target:edit`): an old kit is of no use without access to the
+  location (but a copy of the location that person already made stays readable with it).
 - Downloading the kit, and every change to the slots, requires the administrator's password, is
   written to the audit log and is announced to all administrators.
 
@@ -336,18 +338,23 @@ a 👍 on its issue helps decide what comes first.
 - The running server back to a restore point, without first installing a fresh Nextcloud
   (`occ backup:restore:full --in-place`), with a safety backup to undo it. Built, not released yet.
 
-**Later**
-- The running server back to a restore point from the web interface, in a restore mode of its own
-  instead of maintenance mode (for hosted Nextcloud without shell access).
+**1.4.0**
+- **Key rotation**, so that a holder who leaves really loses access: a new key for the backups
+  from then on, and the older restore points phased out (or re-encrypted). Until then, an old
+  recovery kit with the old passphrase still opens the backups, also after
+  `occ backup:key:slot:replace`; also change the location's password or keys (see "The backup key,
+  passphrases and the recovery kit").
+
+**1.5.0**
 - Users restoring their own files from the Files app, if the administrator turns it on (off by
   default). Users can only read the backups, never change or remove them.
 - Folders mounted through the External storage app (SFTP, SMB, WebDAV, S3, local or NFS), optional
   per mount, and primary object storage (see Known limitations).
+
+**Later**
+- The running server back to a restore point from the web interface, in a restore mode of its own
+  instead of maintenance mode (for hosted Nextcloud without shell access).
 - An option not to keep the backup key on the location (the recovery kit is then the only copy).
-- **Key rotation**, so that a holder who leaves really loses access: a new master key for the
-  backups from then on, and the older restore points re-encrypted with it (or phased out). Until
-  then, an old recovery kit with the old passphrase still opens the backups, also after
-  `occ backup:key:slot:replace` (see "The backup key, passphrases and the recovery kit").
 - Folders of your own to leave out of the backup (for example a temporary work folder in the data
   directory), next to the ones NG Backup always leaves out.
 

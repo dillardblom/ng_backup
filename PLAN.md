@@ -367,6 +367,15 @@ in README "Known limitations":
 2. Twee servers op één locatie: catalogus kan breken (generatie overschreven, of anchor >200 generaties
    achter). Docs-waarschuwing staat er; mogelijk later een echte put-if-absent per backend.
 3. Sleutelrotatie: een slot verwijderen trekt geen toegang in (master-key blijft gelijk).
+   **Planning (besluit 2026-12-12):** sleutelrotatie in 1.4.0; zelf terugzetten door gebruikers en
+   externe opslag in 1.5.0. Eerste idee voor 1.4.0: een nieuwe datasleutel, hash-sleutel blijft (geen
+   volledige herupload), oude sleutels in een sleutelring achter de nieuwe master. **Let op (review):**
+   dan hergebruiken nieuwe herstelpunten de blobs van ongewijzigde bestanden, versleuteld met de oude
+   sleutel: een oud kit leest die inhoud dus nog, ook na het uitfaseren van oude herstelpunten. Echt
+   intrekken vraagt opnieuw versleutelen van alle blobs die nog in gebruik zijn (dagen bij 1 TB; kan
+   niet op append-only/object lock), of een nieuwe hash-sleutel (volledige herupload). Een kopie van de
+   locatie die de vertrokken beheerder al had, blijft met het oude kit leesbaar. Gebruiker kijkt er
+   2026-12-13 met fris hoofd naar.
    **Roadmap (besluit 2026-12-12):** echte sleutelrotatie bij een vertrekkende beheerder: nieuwe
    master-key voor nieuwe back-ups, oude herstelpunten opnieuw versleutelen of laten uitfaseren.
    Ook op de roadmap (2026-12-12): eigen uitsluitingen per installatie (aanleiding: tijdelijke
