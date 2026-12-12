@@ -611,6 +611,16 @@ in README "Known limitations":
      wijziging (NothingChangedException) zet onderhoudsmodus weer uit; geen salvage-map in place.
      Getest: unit (InPlaceRestoreTest) en `tests/integration/inplace-restore.sh` op SQLite, PostgreSQL en
      MariaDB (wijzigen, terugzetten, `--compare-content`, ongedaan maken met het vangnet), ook in CI.
+     **Tests 2026-12-12 (1.3.0):**
+     - Keten: back-up, DR op een verse installatie (PostgreSQL), daarna op de herstelde server
+       `--in-place --compare-content` en ongedaan maken; alle vijf herstelpunten deep verify OK.
+     - Echte Storage Box vanaf de laptop, 2,4 GB in 3.006 bestanden: SMB (sub6) eerste back-up
+       240 s, tweede 13 s, deep verify 438 s, restore 236 s; SFTP (sub1) 288 s / 12 s / 926 s / 815 s.
+       Alles identiek; in place over SMB goed. SFTP leest hier ruim drie keer zo traag terug als SMB
+       (SFTP niet veranderd in 1.3.0): later uitzoeken.
+     - Veel bestanden (lokaal, 100.000 bestanden bij 4 gebruikers, daarna 7.000 nieuw, 1.000
+       gewijzigd, 1.000 gewist): in place met vangnet 25 s (piek 238 MiB), nogmaals zonder werk 9 s
+       (206 MiB), met `--compare-content` 37 s (211 MiB). Eerste back-up 68 s (182 MiB).
   8a. Prullenbak en versies van een Team-map zelf terugzetten (`__groupfolders/<id>/trash|versions`,
      vervolg op punt 11d; besluit 2026-12-04: naar 1.3.0).
      **Gebouwd 2026-12-09:** zoals bij een gebruiker, naar een nieuwe map in de Team-map, alleen met
