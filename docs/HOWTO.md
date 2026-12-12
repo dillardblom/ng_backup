@@ -21,7 +21,7 @@ occ backup:key:confirm -u <your-admin-uid> --code=<code shown> --confirm="Yes, I
   who had a passphrase leaves, also change the password or keys of each location and enter them
   with `occ backup:target:edit <location> -o password=...`: an old kit is of no use without access
   to the location (but a copy of the location that person already made stays readable with it).
-  Real key rotation is planned for 1.4.0.
+  Revoking a holder without changing the key for all data is planned for 2.0.0.
 - The recovery kit (`/var/tmp/ng_backup-kit.json` above) is also required for disaster recovery. The web
   user writes it there; then move it off the server as root, next to the passphrase, and delete the
   copy in `/var/tmp`. The location holds the same encrypted key, but keep the kit anyway: if

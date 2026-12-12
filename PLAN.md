@@ -376,6 +376,31 @@ in README "Known limitations":
    niet op append-only/object lock), of een nieuwe hash-sleutel (volledige herupload). Een kopie van de
    locatie die de vertrokken beheerder al had, blijft met het oude kit leesbaar. Gebruiker kijkt er
    2026-12-13 met fris hoofd naar.
+   **Ontwerp (2026-12-13):** het echte probleem is dat elke passphrase-houder de volledige
+   master-key kan ontsluiten; wie hem heeft gehad, houdt hem. Twee bouwstenen, beide kandidaat:
+   (a) **Gedeelde herstelsleutel** (secret sharing, bijv. 2 van 3): niemand heeft de sleutel alleen;
+   bij vertrek nieuwe delen uitgeven voor dezelfde sleutel, oude delen zijn dan waardeloos. Geen
+   herversleuteling, geen externe dienst, werkt ook na een ramp; vier-ogenprincipe bij herstel.
+   Eenmalige overstap: bestaande installaties hebben de hele sleutel al uitgedeeld.
+   (b) **Herversleutelen op de achtergrond**: nodig als iemand de echte sleutel wél heeft gezien
+   (na een noodherstel, of root op de server, waar de sleutel voor de nachtelijke back-up staat).
+   Zwaar bij 10-50 TB; kan niet op append-only/object lock.
+   **Indeling (besluit 2026-12-13, vervangt de planning hierboven):**
+   - **1.4.0:** zelf terugzetten door gebruikers (Later 9), externe opslag en object storage (Later 10),
+     snelheid over een lange lijn en SFTP-restore (1.1.0 punt 3 en 13/14, test 2026-12-12).
+   - **1.5.0:** hele server terugzetten vanuit de webinterface, eigen uitsluitingen, automatische
+     export per gebruiker (Later 12).
+   - **2.0.0:** (a) gedeelde herstelsleutel, (b) herversleutelen op de achtergrond, en de sleutel niet
+     op de locatie (Later 11). Bij (a) is het een **keuze van de klant**: de huidige methode (één
+     passphrase opent alles; past bij kleine installaties met één beheerder) of de nieuwe (twee of meer
+     delen nodig: veiliger, maar een DR vraagt dan twee mensen).
+   - **Later:** geheugen bij zeer grote installaties, wachtwoorden niet op de opdrachtregel, rollback
+     herkennen bij DR, twee servers op één locatie, kleine punten (packs zonder index, tijdelijke
+     restorebestanden in de prullenbak, weergavenaam bij user-restore, app die zijn tabel later maakt,
+     `custom_apps`).
+   **Idee, geen plan:** een sleuteldienst (sleutel alleen in een aparte dienst, persoonlijke toegang
+   die wordt ingetrokken). Bezwaren (gebruiker): afhankelijk van een externe dienst, een groot doelwit
+   voor aanvallers, en grote aansprakelijkheid en risico voor Ensembia als die het host.
    **Roadmap (besluit 2026-12-12):** echte sleutelrotatie bij een vertrekkende beheerder: nieuwe
    master-key voor nieuwe back-ups, oude herstelpunten opnieuw versleutelen of laten uitfaseren.
    Ook op de roadmap (2026-12-12): eigen uitsluitingen per installatie (aanleiding: tijdelijke
@@ -719,7 +744,8 @@ in README "Known limitations":
   12. Automatische export per gebruiker in het gewone schema.
   13. Backlog uit de pre-beta review (geheugen bij zeer grote installaties, twee servers op één
      locatie, echte sleutelrotatie, wachtwoorden niet op de opdrachtregel, packs zonder index).
-  14. Open besluit: is de bevestigingscode van de kit dubbelop?
+  14. Bevestigingscode van de kit blijft (besluit 2026-12-13): de vastgelegde bevestiging laat zien
+     dat de beheerder het kit heeft gezien; de sleutel-slots op de locatie zijn de reserve.
   **Doorlopend:** de README (status, roadmap, Known limitations) bijwerken bij elke release en elke
   wijziging in deze volgorde, op `main` én op de werkbranch.
 - **1.1.0** (geen harde datum: een week was een voorzet, langer mag; de releasefrequentie mag omlaag,
@@ -842,7 +868,8 @@ in README "Known limitations":
      de issues op GitHub, een ster op GitHub en een beoordeling in de App Store. De pagina op
      ensembia.com (NL/EN, prijzen uit "Enterprise support for NG Backup - v2") staat klaar in de
      websitebron; **vóór de release van 1.3.0 online zetten**, anders wijst de knop naar een lege pagina.
-     Plek in het menu van de site nog open.
+     Stand 2026-12-13: de pagina staat online (de link vanuit de app werkt); de menulink via
+     "Applicaties" (met NG Backup en CC Operator) volgt in de week van 2026-12-14.
   13. **Volledige restore: geen andere schrijvers tijdens de database-restore** (besluit 2026-11-28).
      Aanleiding: in CI (`full-restore-roundtrip.sh 35-apache sqlite to-pgsql`) faalde de restore
      af en toe met `duplicate key ... oc_activity_pkey`: een ander proces schreef een activiteit
@@ -959,7 +986,7 @@ in README "Known limitations":
 - **Later (geen versie):** optie om de sleutel niet op de locatie op te slaan (kit is dan de enige
   kopie; uitdrukkelijke waarschuwing). Primaire object storage en External-storage-koppelingen
   meenemen via de opslaglaag (§3.4; nu niet ondersteund, zie README "Known limitations").
-- **Open:** of de bevestigingscode van de kit dubbelop is (nog niet over besloten).
+- **Besloten (2026-12-13):** de bevestigingscode van de kit blijft.
 
 Doorgeschoven naar **v1.3.0** (fase 3, niet meer fase 2): in-place volledige restore
 (eigen restore-modus i.p.v. onderhoudsmodus). Zelfbediening voor gebruikers (eigen bestanden
