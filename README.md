@@ -344,6 +344,12 @@ a 👍 on its issue helps decide what comes first.
 - Folders mounted through the External storage app (SFTP, SMB, WebDAV, S3, local or NFS), optional
   per mount, and primary object storage (see Known limitations).
 - An option not to keep the backup key on the location (the recovery kit is then the only copy).
+- **Key rotation**, so that a holder who leaves really loses access: a new master key for the
+  backups from then on, and the older restore points re-encrypted with it (or phased out). Until
+  then, an old recovery kit with the old passphrase still opens the backups, also after
+  `occ backup:key:slot:replace` (see "The backup key, passphrases and the recovery kit").
+- Folders of your own to leave out of the backup (for example a temporary work folder in the data
+  directory), next to the ones NG Backup always leaves out.
 
 ## Known limitations
 

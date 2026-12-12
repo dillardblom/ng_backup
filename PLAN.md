@@ -367,6 +367,10 @@ in README "Known limitations":
 2. Twee servers op één locatie: catalogus kan breken (generatie overschreven, of anchor >200 generaties
    achter). Docs-waarschuwing staat er; mogelijk later een echte put-if-absent per backend.
 3. Sleutelrotatie: een slot verwijderen trekt geen toegang in (master-key blijft gelijk).
+   **Roadmap (besluit 2026-12-12):** echte sleutelrotatie bij een vertrekkende beheerder: nieuwe
+   master-key voor nieuwe back-ups, oude herstelpunten opnieuw versleutelen of laten uitfaseren.
+   Ook op de roadmap (2026-12-12): eigen uitsluitingen per installatie (aanleiding: tijdelijke
+   werkmap `libprep-tmp` in de datamap van nc01 gaf elke nacht "1 unreadable").
 4. Rollback vóór DR niet detecteerbaar: referentie-generatie en -hash in de kit opnemen of tonen.
 5. Kit-velden buiten `wrapped_key` (o.a. `delete_delay_days`) zijn niet geauthenticeerd; nu alleen getoond.
 6. Repository-id in de AD van objecten (formaatwijziging).
