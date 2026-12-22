@@ -101,9 +101,13 @@ class RestoreTargetTest extends TestCase {
 		} catch (RestoreTargetException $e) {
 			$this->assertStringContainsString('disk full', $e->getMessage());
 		} finally {
-			$left = glob("$target/dir/*.ngb-restore-*");
-			foreach (glob("$target/dir/*") ?: [] as $f) {
-				unlink($f);
+			$left = self::restoreTemporaries("$target/dir");
+			// scandir(), not glob(): the temporaries start with a dot, and glob() would leave them
+			// behind on the small disk.
+			foreach (is_dir("$target/dir") ? (scandir("$target/dir") ?: []) : [] as $name) {
+				if ($name !== '.' && $name !== '..') {
+					unlink("$target/dir/$name");
+				}
 			}
 			@rmdir("$target/dir");
 			@rmdir($target);
@@ -145,5 +149,82 @@ class RestoreTargetTest extends TestCase {
 			$beats++;
 		}, keepUnchanged: true);
 		$this->assertSame(3, $beats);
+	}
+
+	public function testALongFileNameIsRestored(): void {
+		$src = $this->tempDir();
+		$name = str_repeat('L', 251) . '.txt'; // 255 bytes: NAME_MAX, the longest a file name can be
+		file_put_contents("$src/$name", 'long name');
+		$snapshot = $this->repo()->backupDirectory($src)['snapshot'];
+		$target = $this->tempDir();
+		$this->repo()->restore($snapshot, $target);
+		$this->assertSame('long name', file_get_contents("$target/$name"));
+		$this->assertSame([], self::restoreTemporaries($target));
+	}
+
+	public function testA231ByteFileNameFitsInTheTemporaryName(): void {
+		$src = $this->tempDir();
+		// 231 bytes: the old "<name>.ngb-restore-<12 hex>" was 256 bytes, over NAME_MAX, and
+		// fopen() failed with ENAMETOOLONG (seen in production on btrfs).
+		$name = str_repeat('N', 227) . '.txt';
+		file_put_contents("$src/$name", 'fits');
+		$snapshot = $this->repo()->backupDirectory($src)['snapshot'];
+		$target = $this->tempDir();
+		$seen = [];
+		$this->repo()->restore($snapshot, $target, '', false, function () use ($target, &$seen): void {
+			// Runs while the temporary exists, before it is renamed into place.
+			foreach (self::restoreTemporaries($target) as $temporary) {
+				$seen[$temporary] = true;
+			}
+		});
+		$this->assertSame('fits', file_get_contents("$target/$name"));
+		$this->assertNotSame([], $seen, 'the restore wrote through a temporary');
+		foreach (array_keys($seen) as $temporary) {
+			$this->assertMatchesRegularExpression('/^' . preg_quote(str_repeat('N', 64), '/') . '\.ngb-restore-[0-9a-f]{12}$/', $temporary);
+			$this->assertLessThanOrEqual(90, strlen($temporary));
+		}
+		$this->assertSame([], self::restoreTemporaries($target), 'the temporary is renamed away');
+	}
+
+	public function testAMultibyteFileNameIsRestoredWithoutSplittingACharacter(): void {
+		$src = $this->tempDir();
+		// 63 ASCII bytes, then 3-byte characters: a 64-byte cut falls inside the first one.
+		$name = str_repeat('a', 63) . str_repeat('€', 40) . '.txt';
+		file_put_contents("$src/$name", 'multibyte');
+		$snapshot = $this->repo()->backupDirectory($src)['snapshot'];
+		$target = $this->tempDir();
+		$this->repo()->restore($snapshot, $target);
+		$this->assertSame('multibyte', file_get_contents("$target/$name"));
+		$this->assertSame([], self::restoreTemporaries($target));
+
+		$prefix = Repository::restoreTemporaryPrefix($name);
+		$this->assertTrue(mb_check_encoding($prefix, 'UTF-8'));
+		$this->assertSame(str_repeat('a', 63), $prefix, 'the cut stops before the character it would split');
+	}
+
+	public function testTheTemporaryPrefixIsCapped(): void {
+		$prefix = Repository::restoreTemporaryPrefix(str_repeat('L', 251) . '.txt');
+		$this->assertSame(64, strlen($prefix));
+		// "<prefix>.ngb-restore-<12 hex>", with the leading dot in RestoreService: at most 90 bytes.
+		$this->assertLessThanOrEqual(90, 1 + strlen($prefix) + strlen('.ngb-restore-') + 12);
+	}
+
+	public function testRestoreTemporariesAreRecognizedByTheirSuffix(): void {
+		$prefix = Repository::restoreTemporaryPrefix(str_repeat('N', 251) . '.txt');
+		$this->assertTrue(Repository::isRestoreTemporary($prefix . '.ngb-restore-0123456789ab'), 'the form a restore to a directory writes');
+		$this->assertTrue(Repository::isRestoreTemporary('.' . $prefix . '.ngb-restore-0123456789ab'), 'the form a restore through Nextcloud writes');
+		$this->assertTrue(Repository::isRestoreTemporary('a.bin.ngb-restore-a1b2c3'), 'the older 6 hex digits');
+		$this->assertFalse(Repository::isRestoreTemporary('.ngb-restore-0123456789ab'), 'a character before the dot is required');
+		$this->assertFalse(Repository::isRestoreTemporary('a.bin.txt'));
+	}
+
+	/**
+	 * glob() does not see dotfiles, and a restore temporary starts with a dot: scan the directory.
+	 *
+	 * @return list<string>
+	 */
+	private static function restoreTemporaries(string $dir): array {
+		$names = is_dir($dir) ? scandir($dir) : false;
+		return array_values(array_filter($names === false ? [] : $names, static fn (string $name): bool => Repository::isRestoreTemporary($name)));
 	}
 }
