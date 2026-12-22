@@ -469,6 +469,11 @@ fi
 if $X sh -c "grep -q 'external_mounts' $DATA/nextcloud.log 2>/dev/null"; then fail "files_external table errors in the log"; fi
 ok "no files_external errors in the log"
 
+# A restore's own temporaries never end up among the deleted files (of the user or a Team folder).
+LEFT=$($X sh -c "ls -a $DATA/$U/files_trashbin/files $DATA/${GT#data/} 2>/dev/null | grep -c 'ngb-restore-[0-9a-f]*\.d[0-9]*$'" || true)
+[ "${LEFT:-0}" = 0 ] || fail "$LEFT restore temporaries in a trash bin"
+ok "no restore temporaries in the trash bins"
+
 occ user:delete "$U" >/dev/null
 $X sh -c "rm -rf /tmp/ngb-rt-target /tmp/ngb-rt-pass /tmp/ngb-rt-db"
 echo "ROUNDTRIP PASS"

@@ -35,6 +35,8 @@ final class RestoreService {
 
 	/** @var array<string, true> folders of the current restore already cleared of stale temporaries */
 	private array $cleaned = [];
+	/** The temporaries this process writes through Nextcloud; see temporaries(). */
+	private ?RestoreTemporaries $temporaries = null;
 	/** The current restore may meet files encrypted by server-side encryption (#33). */
 	private bool $sseContext = false;
 
@@ -173,11 +175,16 @@ final class RestoreService {
 					$refresh();
 					$last = time();
 				}
+				$this->temporaries()->refresh();
 				if ($progress !== null) {
 					$progress($done, $total, $name);
 				}
 			};
-			return $this->doRestoreUserFiles($target, $snapshotId, $paths, $kind, $mode, $beat, $skipped, $by);
+			try {
+				return $this->doRestoreUserFiles($target, $snapshotId, $paths, $kind, $mode, $beat, $skipped, $by);
+			} finally {
+				$this->temporaries()->close(); // the next run in this process gets a token of its own
+			}
 		// Refreshed per file written; reading the file list of a large restore point first, or a run
 		// of files that cannot be read, can take longer than 10 minutes without one.
 		}, 7200);
@@ -658,13 +665,19 @@ final class RestoreService {
 		}
 		return $this->withSharedLock($target, function (callable $refresh) use ($target, $snapshotId, $prefix, $directory, $stripPrefix, $heartbeat, &$skipped, $keepUnchanged, $compareContent): int {
 			$own = LeaseService::throttled($refresh);
-			$beat = static function () use ($own, $heartbeat): void {
+			$temporaries = new RestoreTemporaries($this->leases, RestoreTemporaries::KIND_DIRECTORY);
+			$beat = static function () use ($own, $heartbeat, $temporaries): void {
 				$own();
+				$temporaries->refresh();
 				if ($heartbeat !== null) {
 					$heartbeat();
 				}
 			};
-			return $this->targets->repository($target)->restore($snapshotId, $directory, trim($prefix, '/') === '' ? '' : trim($prefix, '/') . '/', $stripPrefix, $beat, $skipped, $keepUnchanged, $compareContent);
+			try {
+				return $this->targets->repository($target)->restore($snapshotId, $directory, trim($prefix, '/') === '' ? '' : trim($prefix, '/') . '/', $stripPrefix, $beat, $skipped, $keepUnchanged, $compareContent, $temporaries);
+			} finally {
+				$temporaries->close();
+			}
 		}, 3600);
 	}
 
@@ -738,8 +751,7 @@ final class RestoreService {
 			|| !is_dir($home . '/files/' . $inUser)) {
 			throw new \RuntimeException("$relPath was encrypted by server-side encryption; it can only be restored into the user's own files on this server's disk, not into a share or another storage");
 		}
-		// Only a capped prefix of the file name: that one can already be near NAME_MAX (255 bytes).
-		$stageName = '.' . Repository::restoreTemporaryPrefix(basename($relPath)) . '.ngb-restore-' . bin2hex(random_bytes(6));
+		$stageName = $this->temporaryName(basename($relPath));
 		$stageRel = ($inUser === '' ? '' : $inUser . '/') . $stageName;
 		$stageFile = $home . '/files/' . $stageRel;
 		$stageKeys = $home . '/files_encryption/keys/files/' . $stageRel;
@@ -851,6 +863,7 @@ final class RestoreService {
 				throw new \RuntimeException("Write failed for $what");
 			}
 			$written += strlen($data);
+			$this->temporaries()->refresh();
 		}
 		if (!fclose($out)) {
 			throw new \RuntimeException("Write failed for $what");
@@ -869,9 +882,7 @@ final class RestoreService {
 	 */
 	private function writeContent(Folder $folder, string $relPath, iterable $chunks, int $size, int $mtime): void {
 		$name = basename($relPath);
-		// Only a capped prefix of $name: that one can already be near NAME_MAX (255 bytes).
-		$tmpName = '.' . Repository::restoreTemporaryPrefix($name) . '.ngb-restore-' . bin2hex(random_bytes(6));
-		$tmp = $folder->newFile($tmpName);
+		$tmp = $folder->newFile($this->temporaryName($name));
 		try {
 			$out = $tmp->fopen('wb');
 			$written = 0;
@@ -880,6 +891,7 @@ final class RestoreService {
 					throw new \RuntimeException('Write failed for ' . $relPath);
 				}
 				$written += strlen($data);
+				$this->temporaries()->refresh();
 			}
 			if (!fclose($out)) {
 				throw new \RuntimeException('Write failed for ' . $relPath);
@@ -892,38 +904,86 @@ final class RestoreService {
 				if (!$existing instanceof File) {
 					throw new \RuntimeException("$relPath exists and is not a file");
 				}
-				// Overwrite through the Files API: the current content becomes a version.
+				// Overwrite through the Files API: the current content becomes a version. A large
+				// file on slow storage takes a while: the token stays alive as it is read.
 				$in = $tmp->fopen('rb');
+				if (is_resource($in)) {
+					RefreshOnRead::attach($in, fn () => $this->temporaries()->refresh());
+				}
 				$existing->putContent($in);
 				if (is_resource($in)) {
 					fclose($in);
 				}
-				$tmp->delete();
+				$this->deleteTemporary($tmp);
 				$existing->touch($mtime);
 			} else {
 				$tmp->move($folder->getPath() . '/' . $name);
+				$placed = true; // from here $tmp is the restored file itself, not ours to delete
 				$folder->get($name)->touch($mtime);
 			}
 		} catch (\Throwable $e) {
-			try {
-				$tmp->delete();
-			} catch (\Throwable) {
+			if (!isset($placed)) {
+				try {
+					$this->deleteTemporary($tmp);
+				} catch (\Throwable) {
+				}
 			}
 			throw $e;
 		}
 	}
 
-	/** See Repository::removeStaleTemporaries(): what a restore that was stopped left in this folder. */
+	/**
+	 * Delete a temporary of a restore for good, past the trash: there it would show up among the
+	 * deleted files of the user or the Team folder.
+	 */
+	private function deleteTemporary(File $node): void {
+		$trash = self::trashManager();
+		$trash?->pauseTrash();
+		try {
+			$node->delete();
+		} finally {
+			$trash?->resumeTrash();
+		}
+	}
+
+	/** The trash bin's manager, or null when the trash bin app is off. */
+	private static function trashManager(): ?\OCA\Files_Trashbin\Trash\ITrashManager {
+		if (!interface_exists(\OCA\Files_Trashbin\Trash\ITrashManager::class)) {
+			return null;
+		}
+		try {
+			return \OCP\Server::get(\OCA\Files_Trashbin\Trash\ITrashManager::class);
+		} catch (\Throwable) {
+			return null;
+		}
+	}
+
+	/**
+	 * ".<name prefix>.ngb-restore-<token><4 hex>": only a capped prefix of $name, which can already
+	 * be near NAME_MAX (255 bytes), and the token of this run (see RestoreTemporaries).
+	 */
+	private function temporaryName(string $name): string {
+		return '.' . Repository::restoreTemporaryPrefix($name) . '.ngb-restore-' . $this->temporaries()->token() . bin2hex(random_bytes(2));
+	}
+
+	/**
+	 * See Repository::removeStaleTemporaries(): what a restore that was stopped left in this folder.
+	 * A temporary of a restore run of either kind that is still going has its token and stays.
+	 */
 	private function removeStaleTemporaries(Folder $folder): void {
 		foreach ($folder->getDirectoryListing() as $node) {
-			if ($node instanceof File && Repository::isRestoreTemporary($node->getName())) {
+			if ($node instanceof File && Repository::isRestoreTemporary($node->getName()) && !$this->temporaries()->isHeld($node->getName())) {
 				try {
-					$node->delete();
+					$this->deleteTemporary($node);
 				} catch (\Throwable) {
 					// in the way of nothing: the new temporary gets a name of its own
 				}
 			}
 		}
+	}
+
+	private function temporaries(): RestoreTemporaries {
+		return $this->temporaries ??= new RestoreTemporaries($this->leases, RestoreTemporaries::KIND_NEXTCLOUD);
 	}
 
 	/** @param array<array-key, mixed> $keep */

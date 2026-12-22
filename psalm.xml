@@ -39,6 +39,8 @@
                 <referencedClass name="OCA\Files_External\**" />
                 <!-- Provided by user_migration at runtime, an optional dependency. -->
                 <referencedClass name="OCA\UserMigration\**" />
+                <!-- Provided by files_trashbin at runtime, when it is enabled. -->
+                <referencedClass name="OCA\Files_Trashbin\**" />
             </errorLevel>
         </UndefinedClass>
         <UndefinedDocblockClass>
@@ -46,6 +48,7 @@
                 <!-- Server::get()'s templated return type resolving the users_migration class-string
                      constant below; same reason as the UndefinedClass suppression above. -->
                 <referencedClass name="OCA\UserMigration\**" />
+                <referencedClass name="OCA\Files_Trashbin\**" />
             </errorLevel>
         </UndefinedDocblockClass>
         <!-- The #[\Override] attribute convention (PHP 8.3+) adds no behaviour; this app supports

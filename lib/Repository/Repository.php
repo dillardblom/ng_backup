@@ -412,14 +412,16 @@ final class Repository {
 	 * @param bool $compareContent with $keepUnchanged: leave such a file only when its content is
 	 *             the snapshot's too (read here, not from the location): a file that was changed
 	 *             but kept its size and time, as ransomware can, is restored
+	 * @param ITemporaryGuard|null $temporaries so that a restore through Nextcloud into the same
+	 *             folder and this one leave each other's temporaries alone
 	 */
-	public function restore(string $snapshotId, string $target, string $prefix = '', bool $stripPrefix = false, ?callable $heartbeat = null, ?array &$skipped = null, bool $keepUnchanged = false, bool $compareContent = false): int {
+	public function restore(string $snapshotId, string $target, string $prefix = '', bool $stripPrefix = false, ?callable $heartbeat = null, ?array &$skipped = null, bool $keepUnchanged = false, bool $compareContent = false, ?ITemporaryGuard $temporaries = null): int {
 		if ($prefix !== '' && !self::isSafePath(rtrim($prefix, '/'))) {
 			throw new RepositoryException('Invalid path prefix');
 		}
 		$plan = $this->readAhead($snapshotId, $prefix, $target, $stripPrefix, $keepUnchanged);
 		try {
-			return $this->restoreEntries($snapshotId, $target, $prefix, $stripPrefix, $heartbeat, $plan, $skipped, $keepUnchanged, $compareContent);
+			return $this->restoreEntries($snapshotId, $target, $prefix, $stripPrefix, $heartbeat, $plan, $skipped, $keepUnchanged, $compareContent, $temporaries);
 		} finally {
 			$plan?->close();
 			if ($plan !== null) {
@@ -490,7 +492,7 @@ final class Repository {
 	}
 
 	/** @param array<string, string>|null $skipped see restore() */
-	private function restoreEntries(string $snapshotId, string $target, string $prefix, bool $stripPrefix, ?callable $heartbeat, ?ReadAheadPlan $plan, ?array &$skipped, bool $keepUnchanged, bool $compareContent = false): int {
+	private function restoreEntries(string $snapshotId, string $target, string $prefix, bool $stripPrefix, ?callable $heartbeat, ?ReadAheadPlan $plan, ?array &$skipped, bool $keepUnchanged, bool $compareContent = false, ?ITemporaryGuard $temporaries = null): int {
 		$count = 0;
 		$cleaned = [];
 		foreach ($this->streamEntries($snapshotId) as $entry) {
@@ -506,7 +508,7 @@ final class Repository {
 				throw new RestoreTargetException('Refusing to write outside the restore directory: ' . $entry['p']);
 			}
 			if (!isset($cleaned[$dir])) {
-				self::removeStaleTemporaries($dir);
+				self::removeStaleTemporaries($dir, $temporaries);
 				$cleaned[$dir] = true;
 			}
 			// With $compareContent the read ahead (above) planned only by size and time: a file whose
@@ -518,24 +520,26 @@ final class Repository {
 			// Write next to the destination and rename after all blobs verified: at most one file
 			// is ever present twice. Only a capped prefix of the destination name goes into the
 			// temporary name, so it also fits next to a name that is already near NAME_MAX.
-			$tmp = $dir . '/' . self::restoreTemporaryPrefix(basename($dest)) . '.ngb-restore-' . bin2hex(random_bytes(6));
-			$out = @fopen($tmp, 'xb'); // fails if anything (including a symlink) already exists there
-			if ($out === false) {
-				throw new RestoreTargetException('Cannot create a temporary file for ' . $entry['p'] . ' (disk full, or no permission?)');
-			}
+			// Locked until it is renamed or removed: see createTemporary().
+			[$tmp, $out] = self::createTemporary($dir, basename($dest), $entry['p'], $temporaries);
 			try {
 				foreach ($entry['b'] as $id) {
 					self::writeAll($out, $this->restoreBlob($id, $plan), $entry['p']);
+					$temporaries?->refresh();
 					if ($heartbeat !== null) {
 						$heartbeat();
 					}
 				}
-				if (!@fclose($out)) {
+				if (!@fflush($out)) {
 					throw new RestoreTargetException('Cannot write ' . $entry['p'] . ' to the restore directory (disk full?)');
 				}
-				clearstatcache(true, $tmp);
-				if (filesize($tmp) !== $entry['s']) {
+				$stat = fstat($out);
+				if ($stat === false || $stat['size'] !== $entry['s']) {
 					throw new RepositoryException('Size mismatch restoring ' . $entry['p']);
+				}
+				// Closing also lets go of the lock: only now, right before the rename.
+				if (!@fclose($out)) {
+					throw new RestoreTargetException('Cannot write ' . $entry['p'] . ' to the restore directory (disk full?)');
 				}
 			} catch (RepositoryException|BackendException|\OCA\NgBackup\Crypto\CryptoException $e) {
 				// What the location gave back for this file is missing or damaged. Writing to the
@@ -556,9 +560,11 @@ final class Repository {
 				@unlink($tmp);
 				throw $e;
 			}
-			if (!rename($tmp, $dest)) {
+			if (!@rename($tmp, $dest)) {
+				$gone = !file_exists($tmp);
 				@unlink($tmp);
-				throw new RestoreTargetException('Cannot put the restored file in place: ' . $entry['p']);
+				throw new RestoreTargetException('Cannot put the restored file in place: ' . $entry['p']
+					. ($gone ? ' (its temporary file was removed, by another restore into the same directory?); run the restore again' : ''));
 			}
 			if (!touch($dest, $entry['m'])) {
 				throw new RestoreTargetException('Cannot set the modification time of ' . $entry['p']);
@@ -746,16 +752,72 @@ final class Repository {
 	 * Remove what a restore that was stopped left in a directory this restore writes to:
 	 * "<name prefix>.ngb-restore-<hex>" from here, ".<name prefix>.ngb-restore-<hex>" from a
 	 * restore through Nextcloud, and the older forms without the capped prefix. A files:scan
-	 * would otherwise make them show up in Files.
+	 * would otherwise make them show up in Files. A temporary that another restore is still writing
+	 * stays: a restore like this one locks it (see createTemporary()), a restore through Nextcloud
+	 * holds the token in its name (see ITemporaryGuard).
 	 */
-	public static function removeStaleTemporaries(string $dir): void {
+	public static function removeStaleTemporaries(string $dir, ?ITemporaryGuard $temporaries = null): void {
 		$names = scandir($dir);
 		foreach ($names === false ? [] : $names as $name) {
 			$path = $dir . '/' . $name;
 			if (self::isRestoreTemporary($name) && is_file($path) && !is_link($path)) {
+				if ($temporaries !== null && $temporaries->isHeld($name)) {
+					continue; // a restore through Nextcloud is writing it
+				}
+				// For writing: on NFS an exclusive lock needs a file that is open for writing.
+				$lock = @fopen($path, 'r+b');
+				if ($lock === false) {
+					@unlink($path); // not writable here, so not being written by a restore like this one
+					continue;
+				}
+				$wouldBlock = 0;
+				if (!flock($lock, LOCK_EX | LOCK_NB, $wouldBlock)) {
+					// Locked: another restore is writing it. No locks on this file system: then the
+					// token in its name says whether the restore that made it is still going.
+					if ($wouldBlock === 1 || ($temporaries !== null && $temporaries->isHeld($name, true))) {
+						fclose($lock);
+						continue;
+					}
+				}
 				@unlink($path);
+				fclose($lock);
 			}
 		}
+	}
+
+	/**
+	 * A new restore temporary in $dir for the file $name, open for writing with an exclusive lock
+	 * until it is closed: removeStaleTemporaries() of another restore into the same directory then
+	 * leaves it alone. The lock is on the stream that writes, not on a second one: on an SMB mount
+	 * the lock is mandatory and would refuse writes through another stream. A process that stops,
+	 * however it stops, loses its locks, so what it left behind is still cleaned up. On a file
+	 * system without locks (some network mounts) it is written without one. With $temporaries the
+	 * name has the token of this run, for a restore through Nextcloud, which does not see the lock.
+	 *
+	 * @return array{0: string, 1: resource}
+	 */
+	private static function createTemporary(string $dir, string $name, string $what, ?ITemporaryGuard $temporaries): array {
+		for ($attempt = 0; $attempt < 3; $attempt++) {
+			$hex = $temporaries === null ? bin2hex(random_bytes(6)) : $temporaries->token() . bin2hex(random_bytes(2));
+			$tmp = $dir . '/' . self::restoreTemporaryPrefix($name) . '.ngb-restore-' . $hex;
+			$out = @fopen($tmp, 'xb'); // fails if anything (including a symlink) already exists there
+			if ($out === false) {
+				if (file_exists($tmp) && !is_link($tmp)) {
+					continue; // the same name by chance: take another
+				}
+				throw new RestoreTargetException('Cannot create a temporary file for ' . $what . ' (disk full, or no permission?)');
+			}
+			if (!@flock($out, LOCK_EX)) {
+				return [$tmp, $out];
+			}
+			$stat = fstat($out);
+			if ($stat === false || $stat['nlink'] > 0) {
+				return [$tmp, $out];
+			}
+			// Another restore removed it between creating and locking it: take a new name.
+			fclose($out);
+		}
+		throw new RestoreTargetException('Cannot keep a temporary file for ' . $what . ': another restore into the same directory keeps removing it');
 	}
 
 	public static function isRestoreTemporary(string $name): bool {

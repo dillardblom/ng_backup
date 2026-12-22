@@ -12,6 +12,24 @@ Each heading starts with that `<version>`, once: the app store shows a release t
 whose heading starts with its `x.y.z` and ignores anything after it, so `## [1.0.0-rc.6]` would be
 shown under 1.0.0. The git tag of a release candidate goes after the date.
 
+## [Unreleased]
+
+### Fixed
+- A restore no longer stops at a file with a long name (#41). The temporary file a restore writes
+  first had the whole file name plus 25 characters, so a name of 231 bytes or more (the limit is
+  255) stopped the restore with "disk full, or no permission?". With names in Chinese, Japanese or
+  another script of more bytes per character that is already from about 77 characters. The temporary
+  name now uses at most the first 64 bytes of the name. Thanks to Andrew (@braccae) for
+  finding this, tracking down the cause and fixing it (#42).
+- Two restores into the same folder at the same time no longer remove each other's temporary
+  files, also when one runs from the web interface and the other with `occ`. Before, the second one
+  could take away the file the first one was still writing, and the first then reported that file
+  as failed. What a restore that was stopped leaves behind is still cleaned up.
+- The temporary files of a restore no longer end up among the deleted files. A restore with
+  **Merge** or **Replace** over an existing file in a Team folder left its temporary file
+  (`.<name>.ngb-restore-…`) in the Team folder's deleted files, and what a stopped restore had left
+  behind went to the trash when it was cleaned up. They are now deleted for good.
+
 ## [1.3.0] - 2026-12-14
 
 ### Added

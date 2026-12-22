@@ -7,6 +7,7 @@ namespace OCA\NgBackup\Tests\Unit\Repository;
 use OCA\NgBackup\Backend\LocalBackend;
 use OCA\NgBackup\Command\Restore;
 use OCA\NgBackup\Crypto\KeyRing;
+use OCA\NgBackup\Repository\ITemporaryGuard;
 use OCA\NgBackup\Repository\Repository;
 use OCA\NgBackup\Repository\RestoreTargetException;
 use OCA\NgBackup\Tests\Unit\TempDirTrait;
@@ -27,6 +28,30 @@ class PartialWriteStream {
 		$part = substr($data, 0, 3);
 		self::$written .= $part;
 		return strlen($part);
+	}
+}
+
+/** What RestoreTemporaries does with leases, in memory. */
+class FakeTemporaryGuard implements ITemporaryGuard {
+	/** @var array<string, true> tokens of restores through Nextcloud that are still going */
+	public array $running = [];
+	/** @var array<string, true> tokens of restores into a directory that are still going */
+	public array $runningIntoDirectory = [];
+	public int $refreshes = 0;
+
+	public function token(): string {
+		return 'abcd0123';
+	}
+
+	public function refresh(): void {
+		$this->refreshes++;
+	}
+
+	public function isHeld(string $name, bool $withoutFileLocks = false): bool {
+		if (preg_match('/\.ngb-restore-([0-9a-f]{8})[0-9a-f]{4}$/', $name, $m) !== 1) {
+			return false;
+		}
+		return isset($this->running[$m[1]]) || ($withoutFileLocks && isset($this->runningIntoDirectory[$m[1]]));
 	}
 }
 
@@ -139,6 +164,78 @@ class RestoreTargetTest extends TestCase {
 		file_put_contents("$target/dir/a.bin.ngb-restore-0123456789ab", 'left by a stopped restore');
 		$this->repo()->restore($this->snapshot, $target, keepUnchanged: true);
 		$this->assertFileDoesNotExist("$target/dir/a.bin.ngb-restore-0123456789ab");
+	}
+
+	public function testCleanupLeavesATemporaryThatIsBeingWrittenAlone(): void {
+		$dir = $this->tempDir();
+		$tmp = "$dir/a.bin.ngb-restore-0123456789ab";
+		file_put_contents($tmp, 'being written by another restore');
+		$hold = fopen($tmp, 'rb');
+		$this->assertTrue(flock($hold, LOCK_EX));
+		Repository::removeStaleTemporaries($dir);
+		$this->assertFileExists($tmp, 'a locked temporary belongs to a restore that is still running');
+		fclose($hold); // as when that restore stops
+		Repository::removeStaleTemporaries($dir);
+		$this->assertFileDoesNotExist($tmp);
+	}
+
+	public function testATemporaryOfARestoreThroughNextcloudThatIsStillGoingStays(): void {
+		$dir = $this->tempDir();
+		$tmp = "$dir/.a.bin.ngb-restore-0badf00d1234";
+		file_put_contents($tmp, 'being written through Nextcloud');
+		$guard = new FakeTemporaryGuard();
+		$guard->running['0badf00d'] = true;
+		Repository::removeStaleTemporaries($dir, $guard);
+		$this->assertFileExists($tmp, 'no file lock, but the token of a run that is still going');
+		$guard->running = [];
+		Repository::removeStaleTemporaries($dir, $guard);
+		$this->assertFileDoesNotExist($tmp, 'that run ended');
+	}
+
+	public function testATemporaryOfARestoreIntoADirectoryGoesByItsLock(): void {
+		$dir = $this->tempDir();
+		$tmp = "$dir/a.bin.ngb-restore-0badf00d1234";
+		file_put_contents($tmp, 'left by a restore into a directory that was killed');
+		$guard = new FakeTemporaryGuard();
+		$guard->runningIntoDirectory['0badf00d'] = true; // its lease outlives the process for a while
+		Repository::removeStaleTemporaries($dir, $guard);
+		$this->assertFileDoesNotExist($tmp, 'not locked: a rerun right after the kill cleans it up');
+	}
+
+	public function testATemporaryCarriesTheTokenOfItsRun(): void {
+		$target = $this->tempDir();
+		$guard = new FakeTemporaryGuard();
+		$seen = [];
+		$this->repo()->restore($this->snapshot, $target, '', false, function () use ($target, &$seen): void {
+			foreach (is_dir("$target/dir") ? self::restoreTemporaries("$target/dir") : [] as $name) {
+				$seen[$name] = true;
+			}
+		}, temporaries: $guard);
+		$this->assertNotSame([], $seen);
+		foreach (array_keys($seen) as $name) {
+			$this->assertMatchesRegularExpression('/\.ngb-restore-abcd0123[0-9a-f]{4}$/', $name);
+		}
+		$this->assertGreaterThan(0, $guard->refreshes, 'the token is kept alive while writing');
+		$this->assertSame([], self::restoreTemporaries("$target/dir"));
+	}
+
+	public function testACleanupDuringARestoreDoesNotTakeItsTemporary(): void {
+		$src = $this->tempDir();
+		mkdir("$src/dir");
+		file_put_contents("$src/dir/big.bin", random_bytes(3 << 20)); // more than one blob
+		$snapshot = $this->repo()->backupDirectory($src)['snapshot'];
+		$target = $this->tempDir();
+		$seen = 0;
+		$this->repo()->restore($snapshot, $target, '', false, function () use ($target, &$seen): void {
+			// What a second restore into the same directory does when it gets there.
+			if (is_dir("$target/dir")) {
+				$seen += count(self::restoreTemporaries("$target/dir"));
+				Repository::removeStaleTemporaries("$target/dir");
+			}
+		});
+		$this->assertGreaterThan(0, $seen, 'the cleanup ran while a temporary was there');
+		$this->assertFileEquals("$src/dir/big.bin", "$target/dir/big.bin");
+		$this->assertSame([], self::restoreTemporaries("$target/dir"));
 	}
 
 	public function testHeartbeatRunsForFilesThatAreSkipped(): void {

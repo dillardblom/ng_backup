@@ -99,6 +99,15 @@ final class LeaseService {
 		$qb->executeStatement();
 	}
 
+	/** Remove expired leases whose name starts with $prefix: for names that are not taken again (acquire() clears its own name). */
+	public function dropExpired(string $prefix): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete('ngb_leases')
+			->where($qb->expr()->like('name', $qb->createNamedParameter($this->db->escapeLikeParameter($prefix) . '%')))
+			->andWhere($qb->expr()->lt('expires_at', $qb->createNamedParameter(time())));
+		$qb->executeStatement();
+	}
+
 	/** Wraps $refresh so calling it often (per file, per row batch) only touches the database every $seconds. */
 	public static function throttled(callable $refresh, int $seconds = 60): \Closure {
 		$last = time();
