@@ -37,6 +37,8 @@ final class RestoreService {
 	private array $cleaned = [];
 	/** The temporaries this process writes through Nextcloud; see temporaries(). */
 	private ?RestoreTemporaries $temporaries = null;
+	/** Numbers the temporaries of a run: two that exist at the same time never share a name. */
+	private int $temporaryNumber = 0;
 	/** The current restore may meet files encrypted by server-side encryption (#33). */
 	private bool $sseContext = false;
 
@@ -412,6 +414,7 @@ final class RestoreService {
 					throw $e;
 				}
 				$skipped[$entry['p']] = $e->getMessage();
+				$this->temporaries()->refresh(); // many damaged files in a row take a while
 				continue;
 			}
 			$restored++;
@@ -539,6 +542,7 @@ final class RestoreService {
 					throw $e;
 				}
 				$skipped[$entry['p']] = $e->getMessage();
+				$this->temporaries()->refresh(); // many damaged files in a row take a while
 				continue;
 			}
 			$restored++;
@@ -959,11 +963,12 @@ final class RestoreService {
 	}
 
 	/**
-	 * ".<name prefix>.ngb-restore-<token><4 hex>": only a capped prefix of $name, which can already
+	 * ".<name prefix>.ngb-restore-<token><number, 4 hex>": only a capped prefix of $name, which can already
 	 * be near NAME_MAX (255 bytes), and the token of this run (see RestoreTemporaries).
 	 */
 	private function temporaryName(string $name): string {
-		return '.' . Repository::restoreTemporaryPrefix($name) . '.ngb-restore-' . $this->temporaries()->token() . bin2hex(random_bytes(2));
+		return '.' . Repository::restoreTemporaryPrefix($name) . '.ngb-restore-' . $this->temporaries()->token()
+			. sprintf('%04x', $this->temporaryNumber++ & 0xffff);
 	}
 
 	/**
