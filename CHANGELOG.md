@@ -12,7 +12,11 @@ Each heading starts with that `<version>`, once: the app store shows a release t
 whose heading starts with its `x.y.z` and ignores anything after it, so `## [1.0.0-rc.6]` would be
 shown under 1.0.0. The git tag of a release candidate goes after the date.
 
-## [Unreleased]
+## [1.3.1] - 2026-12-28
+
+### Changed
+- **Verify** and **Verify deep** next to each backup look like buttons now, side by side on a wide
+  screen; before, they looked like plain text.
 
 ### Fixed
 - A restore no longer stops at a file with a long name (#41). The temporary file a restore writes
