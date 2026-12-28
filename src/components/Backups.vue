@@ -46,14 +46,14 @@
 						<td class="ngb-num">{{ run.stats?.files ? formatSize(run.stats.files.uploaded) : '' }}</td>
 						<td>
 							<div v-if="run.kind === 'full' && run.status === 'done' && run.snapshot" class="ngb-actions">
-								<NcButton variant="tertiary" :disabled="isBusy(run.targetId)" :title="t('ng_backup', 'Check that all data of this restore point is on the location')" @click="verify(run, false)">
+								<NcButton :disabled="isBusy(run.targetId)" :title="t('ng_backup', 'Check that all data of this restore point is on the location')" @click="verify(run, false)">
 									{{ t('ng_backup', 'Verify') }}
 								</NcButton>
-								<NcButton variant="tertiary" :disabled="isBusy(run.targetId)" :title="t('ng_backup', 'Also download and decrypt all data of this restore point')" @click="verify(run, true)">
+								<NcButton :disabled="isBusy(run.targetId)" :title="t('ng_backup', 'Also download and decrypt all data of this restore point')" @click="verify(run, true)">
 									{{ t('ng_backup', 'Verify deep') }}
 								</NcButton>
 							</div>
-							<NcButton v-else-if="run.kind === 'verify' && run.status === 'running'" variant="tertiary" @click="cancelVerify(run)">{{ t('ng_backup', 'Stop') }}</NcButton>
+							<NcButton v-else-if="run.kind === 'verify' && run.status === 'running'" @click="cancelVerify(run)">{{ t('ng_backup', 'Stop') }}</NcButton>
 						</td>
 					</tr>
 				</tbody>
@@ -176,7 +176,8 @@ async function start(target) {
 /* Text wraps; numbers stay on one line, the restore point keeps room for its label and note */
 .ngb-table td.ngb-num { white-space: nowrap; }
 .ngb-table td.ngb-point { min-width: 9em; }
-.ngb-actions { display: flex; flex-wrap: wrap; }
+.ngb-actions { display: flex; gap: 4px; }
+@media (max-width: 1380px) { .ngb-actions { flex-direction: column; } } /* side by side only where the table has the room */
 .ngb-failed { color: var(--color-error-text); }
 .ngb-muted { color: var(--color-text-maxcontrast); }
 .ngb-done { color: var(--color-success-text); }
