@@ -87,6 +87,11 @@ $X sh -c "test -d $DATA/$U/files/Hollow" || fail "the empty folder did not come 
 [ "$($X stat -c %Y "$DATA/$U/files/Hollow")" = 1700000000 ] || fail "the empty folder did not get its time back"
 occ backup:restore ci "$SNAP" "data/$U/files/Docs" -m replace >/dev/null || fail "restore replace"
 $X sh -c "test -d $DATA/$U/files/Docs/Empty/Nested" || fail "replace did not bring back the empty folder, or moved it to the trash"
+# Replace, with what a stopped restore left in a folder this restore writes no file to (the trash is checked at the end)
+$X sh -c "echo left > $DATA/$U/files/Docs/Empty/Nested/.old.bin.ngb-restore-0123456789ab"
+occ files:scan "$U" >/dev/null
+occ backup:restore ci "$SNAP" "data/$U/files/Docs" -m replace >/dev/null || fail "restore replace over a leftover"
+[ -z "$($X ls -A "$DATA/$U/files/Docs/Empty/Nested")" ] || fail "replace left the temporary of a stopped restore"
 ok "empty folders: restored in each mode, by themselves and shown when browsing"
 
 # Several items of one folder in one go: replace only within them, new-folder all in one new folder.
@@ -468,6 +473,11 @@ fi
 # No errors caused by loading files_external while it is disabled (its tables may not exist).
 if $X sh -c "grep -q 'external_mounts' $DATA/nextcloud.log 2>/dev/null"; then fail "files_external table errors in the log"; fi
 ok "no files_external errors in the log"
+
+# A restore's own temporaries never end up among the deleted files (of the user or a Team folder).
+LEFT=$($X sh -c "ls -a $DATA/$U/files_trashbin/files $DATA/${GT#data/} 2>/dev/null | grep -c 'ngb-restore-[0-9a-f]*\.d[0-9]*$'" || true)
+[ "${LEFT:-0}" = 0 ] || fail "$LEFT restore temporaries in a trash bin"
+ok "no restore temporaries in the trash bins"
 
 occ user:delete "$U" >/dev/null
 $X sh -c "rm -rf /tmp/ngb-rt-target /tmp/ngb-rt-pass /tmp/ngb-rt-db"
