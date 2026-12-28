@@ -87,6 +87,11 @@ $X sh -c "test -d $DATA/$U/files/Hollow" || fail "the empty folder did not come 
 [ "$($X stat -c %Y "$DATA/$U/files/Hollow")" = 1700000000 ] || fail "the empty folder did not get its time back"
 occ backup:restore ci "$SNAP" "data/$U/files/Docs" -m replace >/dev/null || fail "restore replace"
 $X sh -c "test -d $DATA/$U/files/Docs/Empty/Nested" || fail "replace did not bring back the empty folder, or moved it to the trash"
+# Replace, with what a stopped restore left in a folder this restore writes no file to (the trash is checked at the end)
+$X sh -c "echo left > $DATA/$U/files/Docs/Empty/Nested/.old.bin.ngb-restore-0123456789ab"
+occ files:scan "$U" >/dev/null
+occ backup:restore ci "$SNAP" "data/$U/files/Docs" -m replace >/dev/null || fail "restore replace over a leftover"
+[ -z "$($X ls -A "$DATA/$U/files/Docs/Empty/Nested")" ] || fail "replace left the temporary of a stopped restore"
 ok "empty folders: restored in each mode, by themselves and shown when browsing"
 
 # Several items of one folder in one go: replace only within them, new-folder all in one new folder.

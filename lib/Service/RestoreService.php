@@ -1015,6 +1015,13 @@ final class RestoreService {
 					$count++;
 				}
 			} elseif (!isset($keep[$rel])) {
+				if ($node instanceof File && Repository::isRestoreTemporary($node->getName())) {
+					// Of another restore that is still going: leave it. A leftover: not into the trash.
+					if (!$this->temporaries()->isHeld($node->getName())) {
+						$this->deleteTemporary($node);
+					}
+					continue;
+				}
 				$node->delete();
 				$count++;
 			}
